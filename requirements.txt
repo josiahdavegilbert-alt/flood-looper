@@ -1,0 +1,4 @@
+# Core app has no required dependencies (tkinter and sqlite3 ship with Python).
+# These are only needed on the Raspberry Pi for real sensors:
+# gpiozero          # tank ultrasonic sensor (HC-SR04): sudo apt install python3-gpiozero
+# spidev            # MCP3008 ADC for soil / water-quality sensors: sudo apt install python3-spidev

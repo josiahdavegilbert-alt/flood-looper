@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+"""Flood Looper Control - Block 4 (Miami-Dade)
+2027 Presidential SI Challenge school prototype. Simulation only, not an official flood warning.
+
+Desktop GUI (tkinter) for Windows/Mac/Linux AND Raspberry Pi OS desktop.
+  python flood_looper.py          -> GUI
+  python flood_looper.py --cli     -> terminal mode (works headless on the Pi)
+  python flood_looper.py --test    -> run the 10-scenario test and print the score
+  python flood_looper.py --daemon  -> background loop: read sensors, decide, log (kiosk mode)
+"""
+import argparse, datetime
+
+import rules, db, sensors, scenarios
+
+SAFETY = ("Simulation only - not an official flood warning. Never drink stormwater; "
+          "reuse means irrigation and non-potable supply with extra treatment. "
+          "Follow Miami-Dade County and NWS alerts; call 911 in an emergency. "
+          "Decisions use team-written rules, not trained machine learning.")
+
+OPTS_RAIN = ["none", "light", "heavy", "extreme"]
+OPTS_SOIL = ["dry", "damp", "saturated"]
+OPTS_TIDE = ["low", "normal", "high", "king tide"]
+OPTS_WATER = ["clear", "cloudy", "muddy"]
+
+
+def run_decision(rain, soil, tank, tide, water, salty, gate="open", mode="MANUAL"):
+    d = rules.decide(rain, soil, float(tank), tide, water, salty, gate)
+    p = rules.predict(float(tank), rain, soil, tide, d["action"])
+    rec = dict(rain=rain, soil=soil, tank=float(tank), tide=tide, water=water,
+               salty=salty, gate=gate, pred_2h=p["tank_2h"], pred_6h=p["tank_6h"], **d)
+    rid = db.log(rec, mode)
+    return rid, d, p
+
+
+# ---------------- CLI ----------------
+
+def cli(args):
+    db.init()
+    if args.test:
+        results, score = scenarios.run()
+        for x in results:
+            mark = "OK " if x["correct"] else "MISS"
+            print(f"#{x['n']:>2} {mark} expected {x['expected']:<9} got {x['got']:<9} "
+                  f"{x['inputs']['rain']}/{x['inputs']['soil']}/{x['inputs']['tank']}%/"
+                  f"{x['inputs']['tide']}/{x['inputs']['water']}")
+        print(f"Score: {score}/10")
+        return
+    if args.daemon:
+        import time
+        print("Flood Looper daemon. Ctrl+C to stop.")
+        while True:
+            try:
+                s = sensors.read_all()
+                import weather
+                tide, src = weather.get_tide()
+                tide = tide or "normal"
+                rid, d, p = run_decision("none", s["soil"], s["tank"], tide,
+                                         s["water"], s["salty"], mode="DAEMON")
+                print(f"[{datetime.datetime.now():%H:%M:%S}] tank {s['tank']}% "
+                      f"({s['sources']['tank']}) -> {d['action']} (risk {d['risk']}, "
+                      f"human check {'YES' if d['human_check'] else 'no'})")
+                time.sleep(args.interval * 60)
+            except KeyboardInterrupt:
+                print("Stopped.")
+                return
+    # one-shot manual
+    if args.inputs:
+        rain, soil, tank, tide, water, salty = args.inputs.split(",")
+        rid, d, p = run_decision(rain.strip(), soil.strip(), tank.strip(),
+                                 tide.strip(), water.strip(), salty.strip() == "yes")
+        print(f"ACTION: {d['action']}\nWHY: {d['why']}\nRISK: {d['risk']}\n"
+              f"HUMAN CHECK: {'Yes' if d['human_check'] else 'No - routine'}\n"
+              f"NEXT: 2h tank {p['tank_2h']}% | 6h tank {p['tank_6h']}%\nLogged as #{rid}")
+    else:
+        print(__doc__)
+
+
+# ---------------- GUI ----------------
+
+def gui():
+    import tkinter as tk
+    from tkinter import ttk, messagebox
+    db.init()
+    root = tk.Tk()
+    root.title("Flood Looper Control - Block 4")
+    root.geometry("860x620")
+    style = ttk.Style()
+    try:
+        style.theme_use("clam")
+    except Exception:
+        pass
+    bg = "#062033"
+    root.configure(bg=bg)
+    nb = ttk.Notebook(root)
+    nb.pack(fill="both", expand=True, padx=10, pady=10)
+
+    def frame(title):
+        f = tk.Frame(nb, bg=bg); nb.add(f, text=title); return f
+
+    def pick(parent, label, options, default, row):
+        tk.Label(parent, text=label, bg=bg, fg="#8fb8cc").grid(row=row, column=0, sticky="w", pady=3)
+        var = tk.StringVar(value=default)
+        ttk.Combobox(parent, textvariable=var, values=options, state="readonly", width=18).grid(row=row, column=1, sticky="w")
+        return var
+
+    def num(parent, label, default, row):
+        tk.Label(parent, text=label, bg=bg, fg="#8fb8cc").grid(row=row, column=0, sticky="w", pady=3)
+        var = tk.StringVar(value=str(default))
+        ttk.Spinbox(parent, textvariable=var, from_=0, to=100, width=6).grid(row=row, column=1, sticky="w")
+        return var
+
+    def show_result(out, mode, d, p, rid, tank):
+        colors = {"STORE": "#4fd1c5", "REUSE": "#48bb78", "PRE-DRAIN": "#ed8936",
+                  "RELEASE": "#ecc94b", "ESCALATE": "#fc8181"}
+        out.configure(fg=colors.get(d["action"], "#eaf6ff"))
+        alert = "\n📱 ALERT: Tank above 80% - releasing or escalating." if tank >= 80 else ""
+        out.configure(state="normal")
+        out.delete("1.0", "end")
+        out.insert("end", f"{mode}\n\n"
+                  f"✅ ACTION: {d['action']}\n"
+                  f"💡 WHY: {d['why']}\n"
+                  f"📈 RISK: {d['risk']}   |   RULE #{d['rule']}\n"
+                  f"👤 HUMAN CHECK: {'Yes - see rule ' + str(d['rule']) if d['human_check'] else 'No - routine'}\n"
+                  f"📈 NEXT: 2h tank ~{p['tank_2h']}% | 6h tank ~{p['tank_6h']}% (estimate)\n"
+                  f"📝 LOG: saved to database as reading #{rid}{alert}\n")
+        out.configure(state="disabled")
+
+    # ---- MANUAL ----
+    fm = frame(" 🟢 MANUAL ")
+    v = {"rain": pick(fm, "Rain", OPTS_RAIN, "none", 0),
+         "soil": pick(fm, "Soil", OPTS_SOIL, "dry", 1),
+         "tank": num(fm, "Tank % full", 50, 2),
+         "tide": pick(fm, "Tide", OPTS_TIDE, "normal", 3),
+         "gate": pick(fm, "Gate", ["open", "closed"], "open", 4),
+         "water": pick(fm, "Water", OPTS_WATER, "clear", 5),
+         "salty": pick(fm, "Salty?", ["no", "yes"], "no", 6)}
+    out = tk.Text(fm, height=10, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
+    out.grid(row=8, column=0, columnspan=2, sticky="we", pady=12, padx=4)
+
+    def do_manual():
+        try:
+            rid, d, p = run_decision(v["rain"].get(), v["soil"].get(), v["tank"].get(),
+                                     v["tide"].get(), v["water"].get(),
+                                     v["salty"].get() == "yes", v["gate"].get(), "MANUAL")
+            show_result(out, "🟢 MANUAL MODE", d, p, rid, float(v["tank"].get()))
+        except Exception as e:
+            messagebox.showerror("Input error", str(e))
+    ttk.Button(fm, text="▶ RUN DECISION", command=do_manual).grid(row=7, column=0, pady=8, sticky="w")
+
+    # ---- LIVE ----
+    fl = frame(" 🔴 LIVE ")
+    ttk.Label(fl, text="Fetches NWS Miami rain + NOAA tide; sensors fill the rest.",
+              background=bg, foreground="#8fb8cc").grid(row=0, column=0, columnspan=2, sticky="w")
+    lv = {"rain": pick(fl, "Rain (from forecast)", OPTS_RAIN, "none", 1),
+          "tide": pick(fl, "Tide (from NOAA)", OPTS_TIDE, "normal", 2),
+          "soil": pick(fl, "Soil", OPTS_SOIL, "dry", 3),
+          "tank": num(fl, "Tank % full", 50, 4),
+          "water": pick(fl, "Water", OPTS_WATER, "clear", 5),
+          "salty": pick(fl, "Salty?", ["no", "yes"], "no", 6)}
+    stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc")
+    stat.grid(row=7, column=0, columnspan=2, sticky="w")
+    lout = tk.Text(fl, height=9, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
+    lout.grid(row=9, column=0, columnspan=2, sticky="we", pady=10, padx=4)
+
+    def fetch_live():
+        import weather
+        fc = weather.get_forecast()
+        tide, tsrc = weather.get_tide()
+        if fc is None and tide is None:
+            stat.configure(text="Real data: No - couldn't verify any source. Use Manual.")
+            return
+        if fc:
+            lv["rain"].set(fc["rain"])
+        if tide:
+            lv["tide"].set(tide)
+        parts = []
+        if fc: parts.append("rain ✓")
+        if tide: parts.append("tide ✓")
+        stat.configure(text="Real data: " + (", ".join(parts) if parts else "No")
+                       + "  |  Sources: NWS api.weather.gov"
+                       + (f", NOAA station {weather.NOAA_STATION} (verify id)" if tide else ""))
+    ttk.Button(fl, text="🌐 FETCH LIVE DATA", command=fetch_live).grid(row=8, column=0, pady=6, sticky="w")
+
+    def do_live():
+        rid, d, p = run_decision(lv["rain"].get(), lv["soil"].get(), lv["tank"].get(),
+                                 lv["tide"].get(), lv["water"].get(),
+                                 lv["salty"].get() == "yes", "open", "LIVE")
+        show_result(lout, "🔴 LIVE MODE", d, p, rid, float(lv["tank"].get()))
+    ttk.Button(fl, text="▶ RUN DECISION", command=do_live).grid(row=8, column=1, pady=6, sticky="w")
+
+    # ---- SENSORS ----
+    fs = frame(" 🔌 SENSORS ")
+    ttk.Label(fs, text="Reads Raspberry Pi hardware if present; otherwise SIMULATED values (clearly labeled).",
+              background=bg, foreground="#8fb8cc").grid(row=0, column=0, sticky="w")
+    sout = tk.Text(fs, height=8, bg="#08304a", fg="#eaf6ff", relief="flat")
+    sout.grid(row=1, column=0, sticky="we", pady=8)
+
+    def read_sensors():
+        s = sensors.read_all()
+        sout.delete("1.0", "end")
+        sout.insert("end", f"Tank: {s['tank']}%  [{s['sources']['tank']}]\n"
+                    f"Soil: {s['soil']}  [{s['sources']['soil']}]\n"
+                    f"Water: {s['water']}, salty: {'yes' if s['salty'] else 'no'}  [{s['sources']['water']}]\n\n"
+                    "SIMULATED values are for development only and are never shown as live.")
+    ttk.Button(fs, text="📡 READ SENSORS", command=read_sensors).grid(row=2, column=0, sticky="w")
+
+    # ---- RUN TEST ----
+    ft = frame(" 🧪 RUN TEST ")
+    cols = ("n", "inputs", "expected", "got", "correct")
+    tree = ttk.Treeview(ft, columns=cols, show="headings", height=12)
+    for c, w in zip(cols, (30, 320, 90, 90, 60)):
+        tree.heading(c, text=c.upper()); tree.column(c, width=w)
+    tree.grid(row=0, column=0, sticky="we")
+    lbl = tk.Label(ft, text="Score: -", bg=bg, fg="#4fd1c5", font=("Segoe UI", 12, "bold"))
+    lbl.grid(row=1, column=0, pady=8, sticky="w")
+
+    def do_test():
+        for i in tree.get_children(): tree.delete(i)
+        results, score = scenarios.run()
+        for x in results:
+            s = x["inputs"]
+            tree.insert("", "end", values=(x["n"],
+                f"{s['rain']} / {s['soil']} / {s['tank']}% / {s['tide']} / {s['water']}"
+                + (" / salty" if s.get("salty") else ""),
+                x["expected"], x["got"], "Y" if x["correct"] else "N"))
+        misses = [x["n"] for x in results if not x["correct"]]
+        lbl.configure(text=f"Score: {score}/10" + (f"   Misses: {misses}" if misses else "   All correct"))
+
+    ttk.Button(ft, text="▶ RUN 10-SCENARIO TEST", command=do_test).grid(row=2, column=0, pady=6, sticky="w")
+
+    # ---- LOG ----
+    fg_ = frame(" 📝 LOG ")
+    lcols = ("id", "ts", "mode", "rain", "soil", "tank", "tide", "water", "action", "risk", "check")
+    ltree = ttk.Treeview(fg_, columns=lcols, show="headings", height=14)
+    for c in lcols:
+        ltree.heading(c, text=c.upper()); ltree.column(c, width=80)
+    ltree.grid(row=0, column=0, columnspan=3, sticky="we")
+
+    def refresh_log():
+        for i in ltree.get_children(): ltree.delete(i)
+        for r in db.rows(300):
+            ltree.insert("", "end", values=(r["id"], r["ts"][:16], r["mode"], r["rain"], r["soil"],
+                           f"{r['tank']:.0f}%", r["tide"], r["water"], r["action"], r["risk"],
+                           "Yes" if r["human_check"] else "-"))
+    ttk.Button(fg_, text="🔄 Refresh", command=refresh_log).grid(row=1, column=0, pady=6)
+    def do_export():
+        path = db.export_csv()
+        messagebox.showinfo("Exported", f"Saved {path}")
+    ttk.Button(fg_, text="💾 Export CSV", command=do_export).grid(row=1, column=1, pady=6)
+    acc = tk.Label(fg_, text="", bg=bg, fg="#8fb8cc")
+    def show_acc():
+        a = rules.accuracy_summary(db.rows(300))
+        acc.configure(text=f"Prediction accuracy: {a['checked']} checked, mean error "
+                            f"{a['mean_error'] if a['mean_error'] is not None else '-'} pts. {a['note']}")
+        acc.grid(row=2, column=0, columnspan=3, sticky="w")
+    ttk.Button(fg_, text="📊 Prediction accuracy", command=show_acc).grid(row=1, column=2, pady=6)
+    refresh_log()
+
+    # ---- ABOUT ----
+    fa = frame(" ℹ️ ABOUT ")
+    tk.Label(fa, text=SAFETY, bg=bg, fg="#eaf6ff", wraplength=640, justify="left").grid(row=0, column=0, padx=10, pady=10, sticky="nw")
+
+    root.mainloop()
+
+
+if __name__ == "__main__":
+    ap = argparse.ArgumentParser(description="Flood Looper Control - Block 4")
+    ap.add_argument("--cli", action="store_true", help="terminal mode")
+    ap.add_argument("--test", action="store_true", help="run 10-scenario test")
+    ap.add_argument("--daemon", action="store_true", help="loop: read sensors, decide, log")
+    ap.add_argument("--interval", type=int, default=15, help="daemon minutes between readings")
+    ap.add_argument("inputs", nargs="?", help="one-shot: rain,soil,tank%,tide,water,salty(yes/no)")
+    args = ap.parse_args()
+    if args.cli or args.test or args.daemon or args.inputs:
+        cli(args)
+    else:
+        try:
+            gui()
+        except Exception:
+            print("No display found. Use --cli on a headless Pi.")
+            cli(argparse.Namespace(cli=True, test=False, daemon=False, interval=15, inputs=None))
