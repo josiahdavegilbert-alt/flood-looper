@@ -279,31 +279,45 @@ def gui():
 
     # ---- LOG ----
     fg_ = frame(" 📝 LOG ")
-    lcols = ("id", "ts", "mode", "rain", "soil", "tank", "tide", "water", "ro", "action", "risk", "check")
-    ltree = ttk.Treeview(fg_, columns=lcols, show="headings", height=14)
-    for c in lcols:
-        ltree.heading(c, text=c.upper()); ltree.column(c, width=80)
-    ltree.grid(row=0, column=0, columnspan=3, sticky="we")
+    lcols = ("id", "time", "mode", "rain", "soil", "tank", "tide", "gate", "water", "salty",
+             "ro", "action", "risk", "check")
+    widths = (40, 120, 70, 60, 75, 55, 75, 60, 65, 65, 80, 85, 60, 65)
+    ltree = ttk.Treeview(fg_, columns=lcols, show="headings", height=18)
+    for c, w in zip(lcols, widths):
+        ltree.heading(c, text=c.upper()); ltree.column(c, width=w, anchor="w")
+    ltree.grid(row=0, column=0, columnspan=4, sticky="we", padx=4, pady=4)
+    lsb = ttk.Scrollbar(fg_, orient="vertical", command=ltree.yview)
+    ltree.configure(yscrollcommand=lsb.set)
+    lsb.grid(row=0, column=4, sticky="ns")
 
     def refresh_log():
         for i in ltree.get_children(): ltree.delete(i)
-        for r in db.rows(300):
-            ltree.insert("", "end", values=(r["id"], r["ts"].strftime("%Y-%m-%d %H:%M"), r["mode"], r["rain"], r["soil"],
-                           f"{r['tank']:.0f}%", r["tide"], r["water"], r.get("ro") or "none", r["action"], r["risk"],
-                           "Yes" if r["human_check"] else "-"))
+        for r in db.rows(500):
+            ltree.insert("", "end", values=(
+                r["id"], r["ts"].strftime("%m-%d %H:%M:%S"), r["mode"], r["rain"], r["soil"],
+                f"{r['tank']:.0f}%", r["tide"], r.get("gate") or "open", r["water"],
+                "yes" if r["salty"] else "no", r.get("ro") or "none", r["action"], r["risk"],
+                "Yes" if r["human_check"] else "-"))
     ttk.Button(fg_, text="🔄 Refresh", command=refresh_log).grid(row=1, column=0, pady=6)
     def do_export():
         path = db.export_csv()
         messagebox.showinfo("Exported", f"Saved {path}")
     ttk.Button(fg_, text="💾 Export CSV", command=do_export).grid(row=1, column=1, pady=6)
-    acc = tk.Label(fg_, text="", bg=bg, fg="#8fb8cc")
+    acc = tk.Label(fg_, text="", bg=bg, fg="#8fb8cc", wraplength=900, justify="left")
     def show_acc():
-        a = rules.accuracy_summary(db.rows(300))
+        a = rules.accuracy_summary(db.rows(500))
         acc.configure(text=f"Prediction accuracy: {a['checked']} checked, mean error "
                             f"{a['mean_error'] if a['mean_error'] is not None else '-'} pts. {a['note']}")
-        acc.grid(row=2, column=0, columnspan=3, sticky="w")
+        acc.grid(row=2, column=0, columnspan=4, sticky="w", padx=4)
     ttk.Button(fg_, text="📊 Prediction accuracy", command=show_acc).grid(row=1, column=2, pady=6)
+    def do_clear():
+        if messagebox.askyesno("Clear log", "Delete every saved reading? Export a CSV first if you need it."):
+            db.clear(); refresh_log(); acc.configure(text="")
+    ttk.Button(fg_, text="🗑 Clear log", command=do_clear).grid(row=1, column=3, pady=6)
     refresh_log()
+    # keep the log current: refresh whenever the LOG tab is opened
+    nb.bind("<<NotebookTabChanged>>",
+            lambda e: refresh_log() if nb.index(nb.select()) == nb.index(fg_) else None)
 
     # ---- ABOUT ----
     fa = frame(" ℹ️ ABOUT ")

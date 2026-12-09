@@ -133,7 +133,11 @@ def predict(tank, rain, soil, tide, action):
 
 def accuracy_summary(records):
     """Compare stored predictions with later actual readings.
-    records: list of dicts with ts, tank, pred_2h, pred_6h."""
+    records: list of dicts with ts, mode, tank, pred_2h, pred_6h (any order).
+    Manual test readings are skipped: they are separate made-up scenarios, not
+    one tank changing over time, so comparing them would give a fake error."""
+    records = sorted((r for r in records if r.get("mode", "") != "MANUAL"),
+                     key=lambda r: r["ts"])           # oldest first
     checked, errors = 0, []
     for i, r in enumerate(records):
         for later in records[i + 1:]:
@@ -143,6 +147,7 @@ def accuracy_summary(records):
                 errors.append(abs(later["tank"] - r["pred_2h"]))
                 break
     if not checked:
-        return {"checked": 0, "mean_error": None, "note": "No comparable readings yet."}
+        return {"checked": 0, "mean_error": None,
+                "note": "Needs Live or Pi-sensor readings about 2 hours apart. Manual tests are not compared."}
     return {"checked": checked, "mean_error": round(sum(errors) / len(errors), 1),
             "note": "Mean |error| in tank points (2-hour horizon)."}
