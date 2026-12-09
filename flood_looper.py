@@ -103,10 +103,11 @@ def cli(args):
 def gui():
     import tkinter as tk
     from tkinter import ttk, messagebox
+    import visual
     db.init()
     root = tk.Tk()
     root.title("Flood Looper Control - Block 4")
-    root.geometry("900x700")
+    root.geometry("1180x740")
     style = ttk.Style()
     try:
         style.theme_use("clam")
@@ -149,6 +150,15 @@ def gui():
                   + (f"\n{BRINE_NOTE}\n" if d["action"] == "FILTER" else ""))
         out.configure(state="disabled")
 
+    def _link(vars_, view):
+        """Redraw the diagram whenever any input changes."""
+        def push(*_):
+            view.set_state(**{k: (var.get() == "yes" if k == "salty" else var.get())
+                              for k, var in vars_.items()})
+        for var in vars_.values():
+            var.trace_add("write", push)
+        push()
+
     # ---- MANUAL ----
     fm = frame(" 🟢 MANUAL ")
     v = {"rain": pick(fm, "Rain", OPTS_RAIN, "none", 0),
@@ -159,7 +169,10 @@ def gui():
          "water": pick(fm, "Water", OPTS_WATER, "clear", 5),
          "salty": pick(fm, "Salty?", ["no", "yes"], "no", 6),
          "ro": pick(fm, "RO filter", OPTS_RO, "ready", 7)}
-    out = tk.Text(fm, height=12, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
+    mview = visual.SystemView(fm)
+    mview.grid(row=0, column=2, rowspan=10, padx=16, pady=6, sticky="n")
+    _link(v, mview)
+    out = tk.Text(fm, height=14, width=58, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     out.grid(row=9, column=0, columnspan=2, sticky="we", pady=12, padx=4)
 
     def do_manual():
@@ -169,6 +182,7 @@ def gui():
                                      v["salty"].get() == "yes", v["gate"].get(), "MANUAL",
                                      v["ro"].get())
             show_result(out, "🟢 MANUAL MODE", d, p, rid, float(v["tank"].get()))
+            mview.set_action(d["action"])
         except Exception as e:
             messagebox.showerror("Input error", str(e))
     ttk.Button(fm, text="▶ RUN DECISION", command=do_manual).grid(row=8, column=0, pady=8, sticky="w")
@@ -183,10 +197,14 @@ def gui():
           "tank": num(fl, "Tank % full", 50, 4),
           "water": pick(fl, "Water", OPTS_WATER, "clear", 5),
           "salty": pick(fl, "Salty?", ["no", "yes"], "no", 6),
-          "ro": pick(fl, "RO filter", OPTS_RO, "ready", 7)}
+          "ro": pick(fl, "RO filter", OPTS_RO, "ready", 7),
+          "gate": pick(fl, "Gate", ["open", "closed"], "open", 8)}
+    lview = visual.SystemView(fl)
+    lview.grid(row=0, column=2, rowspan=12, padx=16, pady=6, sticky="n")
+    _link(lv, lview)
     stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc")
     stat.grid(row=10, column=0, columnspan=2, sticky="w")
-    lout = tk.Text(fl, height=11, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
+    lout = tk.Text(fl, height=12, width=58, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     lout.grid(row=11, column=0, columnspan=2, sticky="we", pady=10, padx=4)
 
     def fetch_live():
@@ -211,8 +229,9 @@ def gui():
     def do_live():
         rid, d, p = run_decision(lv["rain"].get(), lv["soil"].get(), lv["tank"].get(),
                                  lv["tide"].get(), lv["water"].get(),
-                                 lv["salty"].get() == "yes", "open", "LIVE", lv["ro"].get())
+                                 lv["salty"].get() == "yes", lv["gate"].get(), "LIVE", lv["ro"].get())
         show_result(lout, "🔴 LIVE MODE", d, p, rid, float(lv["tank"].get()))
+        lview.set_action(d["action"])
     ttk.Button(fl, text="▶ RUN DECISION", command=do_live).grid(row=9, column=1, pady=6, sticky="w")
 
     # ---- SENSORS ----
@@ -269,7 +288,7 @@ def gui():
     def refresh_log():
         for i in ltree.get_children(): ltree.delete(i)
         for r in db.rows(300):
-            ltree.insert("", "end", values=(r["id"], r["ts"][:16], r["mode"], r["rain"], r["soil"],
+            ltree.insert("", "end", values=(r["id"], r["ts"].strftime("%Y-%m-%d %H:%M"), r["mode"], r["rain"], r["soil"],
                            f"{r['tank']:.0f}%", r["tide"], r["water"], r.get("ro") or "none", r["action"], r["risk"],
                            "Yes" if r["human_check"] else "-"))
     ttk.Button(fg_, text="🔄 Refresh", command=refresh_log).grid(row=1, column=0, pady=6)
