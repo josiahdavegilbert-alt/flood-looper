@@ -72,7 +72,7 @@ def get_tide():
         preds = data["predictions"]
         for p in preds[:2]:
             if p["type"] == "H":
-                return ("high" if float(p["v"]) >= 2.5 else "normal"), \\
+                return ("high" if float(p["v"]) >= 2.5 else "normal"), \
                        f"NOAA CO-OPS station {NOAA_STATION} (VERIFY station id)"
     except Exception:
         pass
