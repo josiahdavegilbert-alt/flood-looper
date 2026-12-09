@@ -269,7 +269,7 @@ if __name__ == "__main__":
     ap.add_argument("--test", action="store_true", help="run 10-scenario test")
     ap.add_argument("--daemon", action="store_true", help="loop: read sensors, decide, log")
     ap.add_argument("--interval", type=int, default=15, help="daemon minutes between readings")
-    ap.add_argument("inputs", nargs="?", help="one-shot: rain,soil,tank%,tide,water,salty(yes/no)")
+    ap.add_argument("inputs", nargs="?", help="one-shot inputs: rain, soil, tank percent, tide, water, salty yes/no")
     args = ap.parse_args()
     if args.cli or args.test or args.daemon or args.inputs:
         cli(args)
