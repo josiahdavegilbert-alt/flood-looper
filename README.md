@@ -13,7 +13,7 @@ A Python application that does everything the Flood Looper Gemini Gem does, plus
 
 - **Real database** — every decision is logged to SQLite (`data/flood_looper.db`) and exportable to CSV
 - **GUI** — tkinter dashboard (Manual / Live / Sensors / Run test / Log / About), runs on Raspberry Pi OS desktop
-- **Live system diagram** — animated picture of the tank, rain, soil, RO filter, brine tank, tide gate and canal. Changes the moment you change an input (open the gate and it opens) and shows water flowing for each action
+- **Live site cut-away** — animated side view laid out like the real site: roof and street runoff, curb cut, swale with first-flush diverter, sealed tank under a park (level, salt and soil sensors, sprinklers), control cabinet (Pi, pump, RO), brine tank, seawall tide gate and canal. Shows street flooding when it happens. Changes the moment you change an input (open the gate and it opens) and shows water flowing for each action
 - **Sensor layer** — reads real Pi hardware when present (HC-SR04 tank ultrasonic, MCP3008 soil + water quality); falls back to clearly-labeled SIMULATED values for development
 - **Live data** — fetches NWS rain forecasts and NOAA tide predictions; says "couldn't verify" instead of guessing
 - **Prediction accuracy tracking** — stores 2h/6h tank estimates and scores them against later actual readings
@@ -90,7 +90,7 @@ must be measured on the team's own unit.
 | `db.py` | SQLite logging and CSV export |
 | `sensors.py` | Pi sensor layer with simulation fallback |
 | `weather.py` | NWS + NOAA lookups ("couldn't verify" fallback) |
-| `visual.py` | animated system diagram for the GUI |
+| `visual.py` | animated site cut-away for the GUI |
 | `scenarios.py` | 18 test scenarios (10 v1 + 8 RO) + answer key |
 
 ## Hardware notes (Raspberry Pi)

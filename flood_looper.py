@@ -107,7 +107,7 @@ def gui():
     db.init()
     root = tk.Tk()
     root.title("Flood Looper Control - Block 4")
-    root.geometry("1180x740")
+    root.geometry("1260x760")
     style = ttk.Style()
     try:
         style.theme_use("clam")
@@ -172,7 +172,7 @@ def gui():
     mview = visual.SystemView(fm)
     mview.grid(row=0, column=2, rowspan=10, padx=16, pady=6, sticky="n")
     _link(v, mview)
-    out = tk.Text(fm, height=14, width=58, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
+    out = tk.Text(fm, height=14, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     out.grid(row=9, column=0, columnspan=2, sticky="we", pady=12, padx=4)
 
     def do_manual():
@@ -204,7 +204,7 @@ def gui():
     _link(lv, lview)
     stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc")
     stat.grid(row=10, column=0, columnspan=2, sticky="w")
-    lout = tk.Text(fl, height=12, width=58, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
+    lout = tk.Text(fl, height=12, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     lout.grid(row=11, column=0, columnspan=2, sticky="we", pady=10, padx=4)
 
     def fetch_live():

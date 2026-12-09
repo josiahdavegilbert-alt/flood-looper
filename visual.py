@@ -1,27 +1,41 @@
-"""Live animated diagram of the Flood Looper system for the tkinter GUI.
+"""Live animated cut-away of a Flood Looper site, for the tkinter GUI.
 
-Shows rain, the storage tank (level + water quality), soil and sprinklers, the
-RO filter and brine tank, and the tide gate to the canal. Updates the moment an
-input changes, and animates water flow for the chosen ACTION.
-Pure tkinter Canvas: no extra packages, runs on a Raspberry Pi."""
+Side view, left to right, the way the parts are laid out in real life:
+  house roof + downspout -> street -> curb cut -> swale with first-flush
+  diverter -> sealed storage tank buried under a park (level + salt sensors,
+  soil sensor, sprinklers) -> control cabinet (Raspberry Pi, pump, RO filter)
+  + brine tank -> seawall with one-way tide gate -> canal.
+
+Redraws the moment an input changes, and animates the water path for the
+chosen ACTION. Pure tkinter Canvas: no extra packages, runs on a Raspberry Pi."""
 import math
 import random
 import tkinter as tk
 
-W, H = 520, 470
-SKY, GROUND = "#0b2a40", "#3b2f22"
+W, H = 720, 480
+G = 290                     # ground surface y
+SKY = "#0b2a40"
 WATER = {"clear": "#3fa9f5", "cloudy": "#8aa6b8", "muddy": "#8b6a3e"}
-SOIL = {"dry": "#c9a46a", "damp": "#7a5a35", "saturated": "#3e2c1a"}
-TIDE_Y = {"low": 350, "normal": 320, "high": 285, "king tide": 250}
-RAIN_DROPS = {"none": 0, "light": 12, "heavy": 35, "extreme": 70}
+SOIL = {"dry": "#8a6a45", "damp": "#5e4429", "saturated": "#3a2a19"}
+GRASS = {"dry": "#a8b860", "damp": "#58a45c", "saturated": "#3f8a52"}
+TIDE_Y = {"low": G + 95, "normal": G + 62, "high": G + 22, "king tide": G - 4}
+RAIN_DROPS = {"none": 0, "light": 14, "heavy": 40, "extreme": 80}
 RO_COLOR = {"none": "#4a5560", "ready": "#48bb78", "clogged": "#ed8936", "brine_full": "#fc8181"}
 ACTION_COLOR = {"STORE": "#4fd1c5", "REUSE": "#48bb78", "PRE-DRAIN": "#ed8936",
                 "RELEASE": "#ecc94b", "ESCALATE": "#fc8181", "FILTER": "#90cdf4"}
+PIPE = "#7d8b96"
+LABEL = "#cfe8f7"
 
-# Tank geometry
-TX0, TY0, TX1, TY1 = 190, 165, 300, 330
-# Gate position
-GX = 395
+# Part positions
+TX0, TY0, TX1, TY1 = 320, G + 28, 480, G + 152      # storage tank under the park
+CAB0, CAB1 = 495, 572                               # control cabinet x-range
+WALL0, WALL1 = 610, 620                             # seawall
+OUT_Y = G + 132                                     # outfall pipe height
+SPRINKLERS = (345, 390, 435)
+
+
+def _f(size, bold=False):
+    return ("Segoe UI", size, "bold") if bold else ("Segoe UI", size)
 
 
 class SystemView:
@@ -32,7 +46,7 @@ class SystemView:
                       "gate": "open", "water": "clear", "salty": False, "ro": "none"}
         self.action = None
         self.tick = 0
-        self.drops = [(random.uniform(0, W), random.uniform(0, 110)) for _ in range(70)]
+        self.drops = [(random.uniform(0, W), random.uniform(0, 200)) for _ in range(80)]
         self._loop()
 
     def grid(self, **kw):
@@ -56,7 +70,6 @@ class SystemView:
     def set_action(self, action):
         self.action = action
 
-    # ---------------- drawing ----------------
     def _loop(self):
         try:
             self._draw()
@@ -65,147 +78,213 @@ class SystemView:
         self.tick += 1
         self.c.after(90, self._loop)
 
+    # ---------------- helpers ----------------
+    def _flow(self, pts, color, width=3):
+        self.c.create_line(*pts, fill=color, width=width, dash=(6, 6),
+                           dashoffset=-(self.tick * 3) % 12)
+
+    def _pipe(self, pts, width=5):
+        self.c.create_line(*pts, fill=PIPE, width=width, joinstyle="round", capstyle="round")
+
+    def _spray(self, x, y):
+        for i in range(7):
+            ang = math.radians(-35 - i * 18)
+            r = 6 + (self.tick * 3 + i * 5) % 16
+            dx, dy = r * math.cos(ang), r * math.sin(ang)
+            self.c.create_oval(x + dx - 2, y + dy - 2, x + dx + 2, y + dy + 2,
+                               fill="#9fd3ff", outline="")
+
+    def _label(self, x, y, text, color=LABEL, size=7, anchor="center", bold=False):
+        self.c.create_text(x, y, text=text, fill=color, font=_f(size, bold), anchor=anchor)
+
+    # ---------------- scene ----------------
     def _draw(self):
         c, s, a = self.c, self.state, self.action
         c.delete("all")
-        ground_y = 360
+        raining = s["rain"] != "none"
+        gate_open = s["gate"] == "open"
+        irrigate = a in ("REUSE", "PRE-DRAIN", "FILTER")
 
-        # Sky, clouds, rain
+        # --- sky + rain ---
         n = RAIN_DROPS.get(s["rain"], 0)
         if n:
-            for cx in (90, 230, 380):
-                for dx, dy, r in ((0, 0, 22), (22, -8, 26), (46, 0, 22)):
-                    c.create_oval(cx + dx - r, 75 + dy - r, cx + dx + r, 75 + dy + r,
-                                  fill="#5b6b78" if s["rain"] in ("heavy", "extreme") else "#8796a3",
-                                  outline="")
+            dark = s["rain"] in ("heavy", "extreme")
+            for cx in (70, 250, 430, 620):
+                for dx, dy, r in ((0, 0, 20), (20, -8, 25), (42, 0, 20)):
+                    c.create_oval(cx + dx - r, 70 + dy - r, cx + dx + r, 70 + dy + r,
+                                  fill="#5b6b78" if dark else "#8796a3", outline="")
             speed = 6 + 4 * ["light", "heavy", "extreme"].index(s["rain"])
             for i in range(n):
                 x, y = self.drops[i]
-                y = 95 + (y + self.tick * speed) % (ground_y - 95)
+                y = 92 + (y + self.tick * speed) % (G - 92)
                 c.create_line(x, y, x - 2, y + 8, fill="#9fd3ff")
         else:
-            c.create_oval(440, 50, 490, 100, fill="#f6d365", outline="")
-        c.create_text(10, 44, anchor="nw", fill="#cfe8f7", font=("Segoe UI", 9),
-                      text=f"Rain: {s['rain']}")
+            c.create_oval(640, 48, 685, 93, fill="#f6d365", outline="")
+        self._label(8, 42, f"Rain: {s['rain']}", size=9, anchor="nw")
 
-        # Ground and soil
-        c.create_rectangle(0, ground_y, W, H, fill=GROUND, outline="")
-        c.create_rectangle(0, ground_y, 170, ground_y + 25, fill=SOIL[s["soil"]], outline="")
+        # --- underground fill ---
+        c.create_rectangle(0, G, WALL0, H, fill=SOIL[s["soil"]], outline="")
+
+        # --- house + downspout ---
+        c.create_rectangle(10, G - 70, 78, G, fill="#c8b89a", outline="#6b5a40")
+        c.create_polygon(4, G - 70, 44, G - 102, 84, G - 70, fill="#7a3b2e", outline="")
+        c.create_rectangle(36, G - 28, 52, G, fill="#5a4630", outline="")
+        c.create_rectangle(18, G - 55, 32, G - 40, fill="#9fd3ff", outline="")
+        self._pipe((84, G - 70, 86, G - 70, 86, G + 10, 232, G + 10), 4)   # gutter + downspout
+        self._label(44, G - 110, "roof")
+
+        # --- street + curb cut ---
+        c.create_rectangle(92, G, 222, G + 10, fill="#3c3f44", outline="")
+        for x in range(100, 215, 28):
+            c.create_line(x, G + 5, x + 12, G + 5, fill="#e2c044", width=2)
+        c.create_rectangle(222, G - 8, 228, G + 10, fill="#9aa0a6", outline="")
+        c.create_rectangle(222, G - 3, 228, G + 2, fill=SKY, outline="")      # the cut
+        self._label(157, G + 22, "street")
+        self._label(225, G - 16, "curb cut")
+        # street flooding (what Flood Looper tries to prevent)
+        depth = 0
+        if s["rain"] in ("heavy", "extreme") and (s["tank"] >= 80 or s["soil"] == "saturated"):
+            depth = 6
+        if a == "ESCALATE" or (s["rain"] == "extreme" and s["tank"] >= 90):
+            depth = 11
+        if depth:
+            c.create_rectangle(92, G - depth, 222, G, fill="#3fa9f5", outline="", stipple="gray50")
+            self._label(150, G - depth - 8, "street flooding", color="#fc8181", bold=True)
+
+        # --- swale + first-flush diverter ---
+        c.create_polygon(228, G, 246, G + 24, 290, G + 24, 308, G, fill=SOIL["saturated"], outline="")
+        for px in (250, 268, 286):
+            c.create_line(px, G + 22, px, G + 8, fill="#48bb78", width=2)
+            c.create_oval(px - 4, G + 4, px + 4, G + 12, fill="#48bb78", outline="")
+        c.create_rectangle(240, G + 36, 272, G + 56, fill="#5a4630", outline="#9aa0a6")
+        self._label(256, G + 46, "1st", size=6)
+        self._pipe((256, G + 24, 256, G + 36), 3)                                # dirty first flush
+        self._pipe((290, G + 24, 290, G + 52, TX0, G + 52), 5)                   # clean water to tank
+        self._label(268, G + 66, "swale +\nfirst-flush")
+
+        # --- park surface, trees, sprinklers, soil sensor ---
+        c.create_rectangle(308, G - 4, CAB0 - 4, G, fill=GRASS[s["soil"]], outline="")
+        for tx in (322, 470):
+            c.create_rectangle(tx - 3, G - 34, tx + 3, G - 4, fill="#6b4a2b", outline="")
+            c.create_oval(tx - 16, G - 62, tx + 16, G - 30, fill="#2f855a", outline="")
         if s["soil"] == "saturated":
-            for px in (25, 80, 135):
-                c.create_oval(px - 18, ground_y - 3, px + 18, ground_y + 5, fill="#3fa9f5", outline="")
-        for px in (30, 75, 120, 155):  # plants
-            c.create_line(px, ground_y, px, ground_y - 22, fill="#48bb78", width=3)
-            c.create_oval(px - 7, ground_y - 30, px + 7, ground_y - 16, fill="#48bb78", outline="")
-        c.create_text(85, ground_y + 40, fill="#cfe8f7", font=("Segoe UI", 9),
-                      text=f"Soil: {s['soil']}")
+            for px in (360, 412):
+                c.create_oval(px - 14, G - 5, px + 14, G + 1, fill="#3fa9f5", outline="")
+        self._pipe((CAB0 + 10, G - 12, CAB0 + 10, G + 16, SPRINKLERS[0], G + 16), 4)
+        for sx in SPRINKLERS:
+            self._pipe((sx, G + 16, sx, G - 6), 3)
+            c.create_oval(sx - 3, G - 9, sx + 3, G - 3, fill="#9aa0a6", outline="")
+        c.create_line(412, G - 14, 412, G + 12, fill="#f6d365", width=2)         # soil sensor stake
+        c.create_rectangle(408, G - 20, 416, G - 13, fill="#f6d365", outline="")
+        self._label(412, G - 36, "soil sensor", color="#f6d365", size=6)
+        self._label(395, G - 84, "park", size=8)
 
-        # Canal + tide (right of the gate)
-        ty = TIDE_Y.get(s["tide"], 320)
-        c.create_rectangle(GX + 15, ty, W, ground_y + 25, fill="#1f6fa8", outline="")
-        for i in range(4):  # waves
-            x = GX + 25 + i * 30 + (self.tick * 2) % 30
-            c.create_arc(x, ty - 6, x + 20, ty + 6, start=0, extent=180, style="arc", outline="#9fd3ff")
-        c.create_text((GX + W) / 2 + 5, ground_y + 40, fill="#cfe8f7", font=("Segoe UI", 9),
-                      text=f"Canal / tide: {s['tide']}")
-
-        # Tank
+        # --- storage tank (sealed, buried) ---
         lvl = s["tank"] / 100
         wy = TY1 - (TY1 - TY0) * lvl
-        c.create_rectangle(TX0, TY0, TX1, TY1, outline="#cfe8f7", width=3)
+        c.create_rectangle(TX0, TY0, TX1, TY1, fill="#1a2c38", outline="#cfe8f7", width=3)
         c.create_rectangle(TX0 + 2, wy, TX1 - 2, TY1 - 2, fill=WATER[s["water"]], outline="")
         if s["water"] != "clear":
-            for i in range(10):
+            for i in range(12):
                 x = TX0 + 8 + (i * 37 + self.tick) % (TX1 - TX0 - 16)
                 y = wy + 6 + (i * 53) % max(8, int(TY1 - wy - 10))
-                c.create_oval(x, y, x + 4, y + 4, fill="#5a4630" if s["water"] == "muddy" else "#c9d6df",
-                              outline="")
+                c.create_oval(x, y, x + 4, y + 4,
+                              fill="#5a4630" if s["water"] == "muddy" else "#c9d6df", outline="")
         if s["salty"]:
-            for i in range(8):
+            for i in range(10):
                 x = TX0 + 10 + (i * 29) % (TX1 - TX0 - 20)
                 y = wy + 10 + (i * 41) % max(10, int(TY1 - wy - 14))
-                c.create_text(x, y, text="+", fill="white", font=("Segoe UI", 8, "bold"))
+                c.create_text(x, y, text="+", fill="white", font=_f(8, True))
         y80 = TY1 - (TY1 - TY0) * 0.8
-        c.create_line(TX0 - 6, y80, TX1 + 6, y80, fill="#fc8181", dash=(4, 3))
-        c.create_text(TX1 + 10, y80, anchor="w", fill="#fc8181", font=("Segoe UI", 8), text="80%")
-        c.create_text(TX1 + 10, TY0 + 8, anchor="w", fill="#eaf6ff", font=("Segoe UI", 11, "bold"),
-                      text=f"Tank {s['tank']:.0f}%")
-        c.create_text((TX0 + TX1) / 2, TY1 + 12, fill="#cfe8f7", font=("Segoe UI", 8),
-                      text=s["water"] + (" + salty" if s["salty"] else ""))
+        c.create_line(TX0, y80, TX1, y80, fill="#fc8181", dash=(4, 3))
+        self._label(TX1 - 6, y80 - 7, "80%", color="#fc8181", anchor="e")
+        # level sensor (ultrasonic, top) + salt sensor (conductivity probe)
+        c.create_rectangle(360, TY0 - 7, 376, TY0, fill="#f6d365", outline="")
+        c.create_line(438, TY0, 438, TY1 - 20, fill="#f6d365", width=2)
+        self._label((TX0 + TX1) / 2, TY1 + 12,
+                    f"STORAGE TANK  {s['tank']:.0f}%  ({s['water']}{', salty' if s['salty'] else ''})",
+                    color="#eaf6ff", size=8, bold=True)
+        self._label(368, TY0 + 10, "level sensor", color="#f6d365", size=6)
+        self._label(434, TY1 - 12, "salt sensor", color="#f6d365", size=6, anchor="e")
 
-        # Pipes
-        pipe = "#7d8b96"
-        c.create_line(TX1, TY1 - 15, GX, TY1 - 15, fill=pipe, width=6)          # to gate
-        c.create_line(TX0, TY1 - 15, 150, TY1 - 15, 150, ground_y - 35, fill=pipe, width=6)  # to sprinklers
-        c.create_line(TX0 + 20, TY0 - 30, TX0 + 20, TY0, fill=pipe, width=6)     # rain inflow
-
-        # RO filter + brine tank (under the tank pipe)
+        # --- control cabinet (Pi, pump, RO) + brine tank ---
         ro = s["ro"]
-        rx0, ry0 = 205, 395
-        c.create_line((TX0 + TX1) / 2, TY1, (TX0 + TX1) / 2, ry0, fill=pipe, width=4)
-        c.create_rectangle(rx0, ry0, rx0 + 80, ry0 + 32, fill=RO_COLOR[ro], outline="#cfe8f7",
-                           dash=(3, 2) if ro == "none" else None)
-        c.create_text(rx0 + 40, ry0 + 16, fill="#062033", font=("Segoe UI", 9, "bold"),
-                      text="RO filter" if ro != "none" else "no RO")
-        bx0 = rx0 + 105
-        c.create_rectangle(bx0, ry0 - 5, bx0 + 40, ry0 + 37, outline="#cfe8f7")
+        self._pipe((TX1 - 12, TY0, TX1 - 12, G + 6, CAB0 + 22, G + 6, CAB0 + 22, G - 14), 5)  # tank riser
+        c.create_rectangle(CAB0, G - 115, CAB1, G, fill="#4a5560", outline="#9aa0a6", width=2)
+        c.create_line(CAB1 - 10, G - 115, CAB1 - 10, G - 140, fill="#9aa0a6", width=2)  # antenna
+        c.create_oval(CAB1 - 14, G - 144, CAB1 - 6, G - 136, fill="#9aa0a6", outline="")
+        c.create_rectangle(CAB0 + 6, G - 108, CAB0 + 40, G - 90, fill="#2f855a", outline="")
+        self._label(CAB0 + 23, G - 99, "Pi", color="white", size=7, bold=True)
+        led = "#fc8181" if a == "ESCALATE" and (self.tick // 4) % 2 else (
+            "#48bb78" if a else "#ecc94b")
+        c.create_oval(CAB0 + 48, G - 106, CAB0 + 58, G - 96, fill=led, outline="")
+        c.create_oval(CAB0 + 10, G - 30, CAB0 + 34, G - 6, fill="#2d3748", outline="#9aa0a6")
+        self._label(CAB0 + 22, G - 18, "pump", size=6)
+        for i, rx in enumerate((CAB0 + 44, CAB0 + 58)):  # RO cartridges
+            c.create_rectangle(rx, G - 84, rx + 10, G - 34, fill=RO_COLOR[ro], outline="#cfe8f7",
+                               dash=(2, 2) if ro == "none" else None)
+        self._label(CAB0 + 56, G - 28, "RO" if ro != "none" else "no RO", size=6)
+        self._label((CAB0 + CAB1) / 2, G - 150, "CONTROL\nCABINET", size=7, bold=True)
+        # brine tank
+        bx0, bx1 = CAB1 + 6, WALL0 - 6
+        c.create_rectangle(bx0, G - 50, bx1, G, outline="#cfe8f7", fill="#1a2c38")
         bfill = 1.0 if ro == "brine_full" else (0.35 if ro != "none" else 0)
         if bfill:
-            c.create_rectangle(bx0 + 1, ry0 + 37 - 42 * bfill, bx0 + 39, ry0 + 36, fill="#d9c27a", outline="")
-        c.create_text(bx0 + 20, ry0 + 50, fill="#cfe8f7", font=("Segoe UI", 8), text="brine")
-        c.create_line(rx0 + 80, ry0 + 16, bx0, ry0 + 16, fill=pipe, width=3)
-        c.create_text(rx0 + 40, ry0 + 46, fill="#cfe8f7", font=("Segoe UI", 8),
-                      text={"none": "not installed", "ready": "ready", "clogged": "CLOGGED",
-                            "brine_full": "BRINE FULL"}[ro])
+            c.create_rectangle(bx0 + 1, G - 50 * bfill, bx1 - 1, G - 1, fill="#d9c27a", outline="")
+        self._pipe((CAB1, G - 40, bx0, G - 40), 3)
+        self._label((bx0 + bx1) / 2, G - 58, "brine", size=6)
 
-        # Gate
-        gate_open = s["gate"] == "open"
-        gy = TY1 - 15
-        c.create_rectangle(GX - 4, gy - 60, GX + 14, gy + 30, outline="#cfe8f7")
+        # --- seawall, tide gate, canal ---
+        ty = TIDE_Y.get(s["tide"], G + 62)
+        c.create_rectangle(WALL1, ty, W, H, fill="#1f6fa8", outline="")
+        for i in range(3):
+            x = WALL1 + 6 + i * 20 + (self.tick * 2) % 20
+            c.create_arc(x, ty - 5, x + 14, ty + 5, start=0, extent=180, style="arc", outline="#9fd3ff")
+        c.create_rectangle(WALL0, G - 12, WALL1, H, fill="#9aa0a6", outline="")
+        self._label(WALL0 - 4, H - 14, "seawall", size=6, anchor="e")
+        self._pipe((TX1, OUT_Y, WALL0, OUT_Y), 6)                                  # outfall pipe
         if gate_open:
-            c.create_rectangle(GX - 2, gy - 58, GX + 12, gy - 22, fill="#48bb78", outline="")
+            c.create_line(WALL1, OUT_Y - 9, WALL1 + 16, OUT_Y + 7, fill="#48bb78", width=5)
         else:
-            c.create_rectangle(GX - 2, gy - 25, GX + 12, gy + 28, fill="#fc8181", outline="")
-        c.create_text(GX + 5, gy - 72, fill="#48bb78" if gate_open else "#fc8181",
-                      font=("Segoe UI", 9, "bold"), text="GATE OPEN" if gate_open else "GATE CLOSED")
+            c.create_line(WALL1 + 2, OUT_Y - 10, WALL1 + 2, OUT_Y + 10, fill="#fc8181", width=5)
+        self._label(672, OUT_Y + 26, "TIDE GATE\n" + ("OPEN" if gate_open else "CLOSED"),
+                    color="#48bb78" if gate_open else "#fc8181", size=7, bold=True)
         if not gate_open and s["tide"] in ("high", "king tide"):
-            c.create_text(GX + 5, gy - 86, fill="#fc8181", font=("Segoe UI", 8),
-                          text="tide blocks release")
+            self._label(672, OUT_Y + 54, "blocks backflow", color="#fc8181", size=6)
+        self._label(670, G - 30, f"canal ({s['tide']})", size=7)
 
-        # Animated flows
-        def flow(points, color):
-            c.create_line(*points, fill=color, width=3, dash=(6, 6), dashoffset=-(self.tick * 3) % 12)
-
-        if s["rain"] != "none":
-            flow((TX0 + 20, TY0 - 30, TX0 + 20, max(TY0, wy)), "#9fd3ff")
+        # --- animated water paths ---
+        if raining:
+            self._flow((86, G - 60, 86, G + 10, 232, G + 10), "#9fd3ff", 2)     # roof
+            self._flow((100, G - 2, 226, G - 2, 250, G + 20), "#9fd3ff", 2)    # street -> curb cut
+            self._flow((290, G + 24, 290, G + 52, TX0, G + 52), "#9fd3ff", 2)  # swale -> tank
+        sprinkler_line = (CAB0 + 10, G - 12, CAB0 + 10, G + 16, SPRINKLERS[0], G + 16)
+        riser = (TX1 - 12, max(TY0, wy), TX1 - 12, G + 6, CAB0 + 22, G + 6, CAB0 + 22, G - 14)
         if a in ("REUSE", "PRE-DRAIN"):
-            flow((TX0, TY1 - 15, 150, TY1 - 15, 150, ground_y - 35), "#48bb78")
-            self._spray(150, ground_y - 35)
-        elif a == "RELEASE" and gate_open:
-            flow((TX1, TY1 - 15, GX + 40, TY1 - 15), "#ecc94b")
+            self._flow(riser, "#48bb78")
+            self._flow(sprinkler_line, "#48bb78")
+            if a == "REUSE":
+                self._label(CAB0 - 6, G - 125, "+ business supply", color="#48bb78",
+                            size=7, anchor="e")
         elif a == "FILTER":
-            mid = (TX0 + TX1) / 2
-            flow((mid, TY1, mid, ry0), "#90cdf4")
-            flow((rx0 + 80, ry0 + 16, bx0, ry0 + 16), "#d9c27a")
-            flow((rx0, ry0 + 16, 150, ry0 + 16, 150, ground_y - 35), "#48bb78")
-            self._spray(150, ground_y - 35)
+            self._flow(riser, "#90cdf4")
+            self._flow(sprinkler_line, "#48bb78")
+            self._flow((CAB1, G - 40, bx0, G - 40), "#d9c27a")
+        elif a == "RELEASE" and gate_open:
+            self._flow((TX1, OUT_Y, WALL1 + 30, OUT_Y + 10), "#ecc94b", 4)
+        if irrigate:
+            for sx in SPRINKLERS:
+                self._spray(sx, G - 8)
 
-        # Action banner
+        # --- action banner ---
         if a:
             col = ACTION_COLOR.get(a, "#eaf6ff")
             blink = a == "ESCALATE" and (self.tick // 5) % 2
             c.create_rectangle(2, 2, W - 2, 34, fill="#062033",
                                outline=col if not blink else "#062033", width=3)
-            c.create_text(W / 2, 18, fill=col, font=("Segoe UI", 13, "bold"),
+            c.create_text(W / 2, 18, fill=col, font=_f(13, True),
                           text=f"ACTION: {a}" + ("   ⚠ HUMAN OPERATOR NEEDED" if a == "ESCALATE" else ""))
         else:
             c.create_rectangle(2, 2, W - 2, 34, fill="#062033", outline="#1d4a66")
-            c.create_text(W / 2, 18, fill="#8fb8cc", font=("Segoe UI", 10),
+            c.create_text(W / 2, 18, fill="#8fb8cc", font=_f(10),
                           text="Press RUN DECISION to see the action")
-
-    def _spray(self, x, y):
-        for i in range(6):
-            ang = -60 - i * 12
-            r = 14 + (self.tick * 3 + i * 5) % 18
-            dx, dy = r * math.cos(math.radians(ang)), r * math.sin(math.radians(ang))
-            self.c.create_oval(x + dx - 2, y + dy - 2, x + dx + 2, y + dy + 2, fill="#9fd3ff", outline="")
