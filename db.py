@@ -12,7 +12,8 @@ CREATE TABLE IF NOT EXISTS readings (
   water TEXT, salty INTEGER,
   action TEXT, risk TEXT, human_check INTEGER, rule INTEGER, why TEXT,
   pred_2h REAL, pred_6h REAL,
-  alert_sent INTEGER DEFAULT 0
+  alert_sent INTEGER DEFAULT 0,
+  ro TEXT DEFAULT 'none'
 );
 """
 
@@ -25,18 +26,21 @@ def _conn():
 def init():
     with _conn() as c:
         c.executescript(SCHEMA)
+        cols = [r[1] for r in c.execute("PRAGMA table_info(readings)")]
+        if "ro" not in cols:   # upgrade databases made before the RO filter
+            c.execute("ALTER TABLE readings ADD COLUMN ro TEXT DEFAULT 'none'")
 
 def log(r, mode):
     with _conn() as c:
         c.execute("""INSERT INTO readings
           (ts, mode, rain, soil, tank, tide, gate, water, salty, action, risk,
-           human_check, rule, why, pred_2h, pred_6h, alert_sent)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           human_check, rule, why, pred_2h, pred_6h, alert_sent, ro)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (datetime.datetime.now().isoformat(timespec="seconds"), mode,
            r["rain"], r["soil"], r["tank"], r["tide"], r.get("gate", "open"),
            r["water"], int(r["salty"]), r["action"], r["risk"],
            int(r["human_check"]), r["rule"], r["why"],
-           r.get("pred_2h"), r.get("pred_6h"), 0))
+           r.get("pred_2h"), r.get("pred_6h"), 0, r.get("ro", "none")))
         return c.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 def rows(limit=200):

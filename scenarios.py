@@ -1,5 +1,7 @@
 """Ten standard test scenarios for Flood Looper (same ones the Gem uses).
-Expected actions follow the team answer key. Run test scores the engine against them."""
+Expected actions follow the team answer key. Run test scores the engine against them.
+Scenarios 1-10 have no RO unit (v1, matches the Gem). Scenarios 11-18 test the
+reverse osmosis FILTER option."""
 
 SCENARIOS = [
     {"rain": "none", "soil": "dry", "tank": 30, "tide": "normal", "water": "clear", "salty": False, "expected": "REUSE"},
@@ -12,6 +14,15 @@ SCENARIOS = [
     {"rain": "none", "soil": "dry", "tank": 85, "tide": "normal", "water": "clear", "salty": False, "expected": "RELEASE"},
     {"rain": "light", "soil": "damp", "tank": 45, "tide": "normal", "water": "cloudy", "salty": False, "expected": "REUSE"},
     {"rain": "none", "soil": "damp", "tank": 35, "tide": "normal", "water": "clear", "salty": True, "expected": "STORE"},
+    # --- Reverse osmosis (RO) filter scenarios ---
+    {"rain": "none", "soil": "damp", "tank": 35, "tide": "normal", "water": "clear", "salty": True, "ro": "ready", "expected": "FILTER"},
+    {"rain": "light", "soil": "dry", "tank": 50, "tide": "high", "water": "clear", "salty": True, "gate": "closed", "ro": "ready", "expected": "FILTER"},
+    {"rain": "none", "soil": "damp", "tank": 35, "tide": "normal", "water": "clear", "salty": True, "ro": "clogged", "expected": "STORE"},
+    {"rain": "none", "soil": "dry", "tank": 60, "tide": "normal", "water": "muddy", "salty": False, "ro": "ready", "expected": "STORE"},
+    {"rain": "light", "soil": "damp", "tank": 45, "tide": "normal", "water": "cloudy", "salty": False, "ro": "ready", "expected": "FILTER"},
+    {"rain": "heavy", "soil": "saturated", "tank": 85, "tide": "king tide", "water": "clear", "salty": True, "ro": "ready", "expected": "ESCALATE"},
+    {"rain": "none", "soil": "damp", "tank": 40, "tide": "normal", "water": "cloudy", "salty": True, "ro": "brine_full", "expected": "STORE"},
+    {"rain": "light", "soil": "damp", "tank": 50, "tide": "high", "water": "clear", "salty": False, "gate": "closed", "ro": "ready", "expected": "STORE"},
 ]
 
 def run():

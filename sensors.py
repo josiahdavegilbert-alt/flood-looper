@@ -7,6 +7,9 @@ Suggested wiring (all optional):
   - Tank level: HC-SR04 ultrasonic (gpiozero DistanceSensor, echo=17, trigger=4)
   - Soil moisture: capacitive probe on MCP3008 ADC channel 0 (spidev)
   - Water quality: turbidity + conductivity analog sensors on MCP3008 ch 1-2
+  - RO filter: TDS probes before (ch 3) and after (ch 4) the membrane,
+    prefilter pressure switch (GPIO 27, closed = clogged),
+    brine tank float switch (GPIO 22, closed = full)
 Tank geometry constants are team estimates - calibrate with a known fill."""
 import random
 
@@ -74,7 +77,8 @@ def read_water():
             cond = _mcp3008(spi, 2)
             spi.close()
             if turb is not None and cond is not None:
-                cloudy = "cloudy" if turb / 1023.0 > 0.4 else "muddy" if turb / 1023.0 > 0.7 else "clear"
+                t = turb / 1023.0
+                cloudy = "muddy" if t > 0.7 else "cloudy" if t > 0.4 else "clear"
                 salty = cond / 1023.0 > 0.5
                 return cloudy, salty, "sensor"
         except Exception:
@@ -82,9 +86,40 @@ def read_water():
     return "clear", False, "simulated"
 
 
+MIN_SALT_REJECTION = 0.90   # membrane should remove at least 90% of dissolved solids
+
+
+def read_ro():
+    """Return (ro_status, detail dict, source). See rules.RO_STATES."""
+    if _have("gpiozero") and _have("spidev"):
+        try:
+            from gpiozero import Button
+            import spidev
+            clog = Button(27, pull_up=True); brine = Button(22, pull_up=True)
+            clogged, full = clog.is_pressed, brine.is_pressed
+            clog.close(); brine.close()
+            spi = spidev.SpiDev(); spi.open(0, 0)
+            tds_in, tds_out = _mcp3008(spi, 3), _mcp3008(spi, 4)
+            spi.close()
+            rej = None
+            if tds_in and tds_out is not None:
+                rej = round(1 - tds_out / tds_in, 2)
+            detail = {"salt_rejection": rej, "prefilter_clogged": clogged, "brine_full": full}
+            if full:
+                return "brine_full", detail, "sensor"
+            if clogged or (rej is not None and rej < MIN_SALT_REJECTION):
+                return "clogged", detail, "sensor"
+            return "ready", detail, "sensor"
+        except Exception:
+            pass
+    return "ready", {"salt_rejection": None, "prefilter_clogged": False, "brine_full": False}, "simulated"
+
+
 def read_all():
     tank, tank_src = read_tank()
     soil, soil_src = read_soil()
     water, salty, water_src = read_water()
+    ro, ro_detail, ro_src = read_ro()
     return {"tank": tank, "soil": soil, "water": water, "salty": salty,
-            "sources": {"tank": tank_src, "soil": soil_src, "water": water_src}}
+            "ro": ro, "ro_detail": ro_detail,
+            "sources": {"tank": tank_src, "soil": soil_src, "water": water_src, "ro": ro_src}}

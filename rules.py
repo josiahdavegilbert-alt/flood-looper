@@ -3,24 +3,56 @@
 Rules are team-designed heuristics, NOT trained machine learning."""
 
 RISK_LEVELS = ("Low", "Medium", "High")
-ACTIONS = ("STORE", "REUSE", "PRE-DRAIN", "RELEASE", "ESCALATE")
+ACTIONS = ("STORE", "REUSE", "PRE-DRAIN", "RELEASE", "ESCALATE", "FILTER")
+
+# Reverse osmosis (RO) unit status values
+#   none       - no RO unit installed (v1 behaviour, matches the Gem)
+#   ready      - prefilter pressure OK, membrane OK, brine tank has room
+#   clogged    - prefilter/membrane needs service (pressure drop or poor salt rejection)
+#   brine_full - brine (reject) tank is full, so the RO unit cannot run
+RO_STATES = ("none", "ready", "clogged", "brine_full")
 
 # Rain -> estimated tank gain in points per 2 hours (team estimate)
 RAIN_INFLOW_2H = {"none": 0, "light": 6, "heavy": 15, "extreme": 25}
 
+FILTER_WHY = ("Run RO filter: sediment + carbon prefilter, then membrane. "
+              "Clean water to non-potable reuse; brine to brine tank.")
 
-def decide(rain, soil, tank, tide, water, salty, gate="open"):
-    """Apply the 8 rules in order; return dict with action, why, human_check, risk, rule."""
+
+def _ro_reason(ro):
+    return {"none": "no RO unit installed", "clogged": "RO filter needs service",
+            "brine_full": "brine tank full"}.get(ro, "RO not available")
+
+
+def decide(rain, soil, tank, tide, water, salty, gate="open", ro="none"):
+    """Apply the rules in order; return dict with action, why, human_check, risk, rule.
+
+    ro: reverse osmosis unit status (see RO_STATES). FILTER is only chosen when
+    ro == "ready", the water needs cleaning (salty or cloudy), and the tank is
+    below 80% (RO is slow, so it never replaces releasing a nearly full tank)."""
     tank = float(tank)
+    ro_ok = ro == "ready"
+    blocked = tide == "king tide" or (tide == "high" and gate == "closed")
+
     # 1. Salty or muddy water
     if salty or water == "muddy":
-        release_ok = tide in ("low", "normal")
-        return _res("STORE", f"Salty/muddy water: no reuse. Hold for treatment"
-                     + (" (release possible if needed)." if release_ok else "."),
-                     True, tank, tide, rain, 1)
+        if tank >= 80:
+            if blocked:
+                return _res("ESCALATE", "Bad water, tank 80%+ and tide blocks release: human oversight.",
+                            True, tank, tide, rain, 1)
+            return _res("RELEASE", "Bad water and tank 80%+: release now, RO is too slow to make room.",
+                        True, tank, tide, rain, 1)
+        if water == "muddy":
+            return _res("STORE", "Muddy water: let it settle first. Mud clogs RO membranes.",
+                        True, tank, tide, rain, 1)
+        if ro_ok:
+            return _res("FILTER", "Salty water. " + FILTER_WHY, True, tank, tide, rain, 1)
+        release_ok = tide in ("low", "normal") and gate == "open"
+        return _res("STORE", f"Salty water: no reuse. Hold for treatment ({_ro_reason(ro)})"
+                    + (", release possible if needed." if release_ok else "."),
+                    True, tank, tide, rain, 1)
     # 2. Tank >= 80% or king tide + heavy rain
     if tank >= 80 or (tide == "king tide" and rain in ("heavy", "extreme")):
-        blocked = tide in ("high", "king tide") and gate == "closed"
         if blocked or tide == "king tide":
             return _res("ESCALATE", "Tank full or king tide + heavy rain and release blocked: human oversight.",
                         True, tank, tide, rain, 2)
@@ -29,26 +61,39 @@ def decide(rain, soil, tank, tide, water, salty, gate="open"):
     if soil == "saturated":
         if tank >= 70:
             return _res("RELEASE", "Saturated soil blocks irrigation and tank nearly full.", True, tank, tide, rain, 3)
-        return _res("STORE", "Saturated soil blocks irrigation; tank has room.", False, tank, tide, rain, 3)
+        return _store(water, ro_ok, "Saturated soil blocks irrigation; tank has room.", False, tank, tide, rain, 3)
     # 4. Heavy rain + dry/damp soil + room
     if rain in ("heavy", "extreme"):
         return _res("PRE-DRAIN", "Heavy rain coming and tank has room: irrigate to make space.",
                     False, tank, tide, rain, 4)
     # 5. No rain + dry soil
+    if rain == "none" and soil == "dry" and water == "clear":
+        return _res("REUSE", "No rain, dry soil: reuse for irrigation or non-potable supply.",
+                    False, tank, tide, rain, 5)
+    # 6. High tide, gate closed (cannot release)
+    if tide == "high" and gate == "closed":
+        return _store(water, ro_ok, "High tide with gate closed: store or backup pump, human review.",
+                      True, tank, tide, rain, 6)
+    # 7. Cloudy water
+    if water == "cloudy":
+        if ro_ok:
+            return _res("FILTER", "Cloudy water. " + FILTER_WHY, True, tank, tide, rain, 7)
+        return _res("REUSE", "Cloudy water: irrigation only, flagged for human review.",
+                    True, tank, tide, rain, 7)
+    # 5b. No rain + dry soil (clear-water check moved above so cloudy goes to rule 7)
     if rain == "none" and soil == "dry":
         return _res("REUSE", "No rain, dry soil: reuse for irrigation or non-potable supply.",
                     False, tank, tide, rain, 5)
-    # 6. High tide, gate closed
-    if tide == "high" and gate == "closed":
-        return _res("STORE", "High tide with gate closed: store or backup pump, human review.",
-                    True, tank, tide, rain, 6)
-    # 7. Cloudy water
-    if water == "cloudy":
-        return _res("REUSE", "Cloudy water: irrigation only, flagged for human review.",
-                    True, tank, tide, rain, 7)
     # 8. Fallback
     return _res("STORE", "No rule matched: store and keep monitoring.",
                 False, tank, tide, rain, 8)
+
+
+def _store(water, ro_ok, why, check, tank, tide, rain, rule):
+    """STORE, upgraded to FILTER when stored water is cloudy and RO is ready."""
+    if water == "cloudy" and ro_ok:
+        return _res("FILTER", "Storing cloudy water. " + FILTER_WHY, True, tank, tide, rain, rule)
+    return _res("STORE", why, check, tank, tide, rain, rule)
 
 
 def _res(action, why, check, tank, tide, rain, rule):
@@ -73,6 +118,8 @@ def predict(tank, rain, soil, tide, action):
         out = 8
     elif action == "RELEASE":
         out = 20
+    elif action == "FILTER":
+        out = 3   # small RO units are slow: quality fix, not flood control
     two = tank + gain - out
     six = tank + 3 * gain - 3 * out
     return {"tank_2h": round(min(100, max(0, two)), 1),

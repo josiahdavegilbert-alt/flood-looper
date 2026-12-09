@@ -2,7 +2,7 @@
 
 School prototype for the **2027 Presidential SI Challenge**.
 Captures street/roof/parking runoff, filters and stores it, and decides whether to
-**store, reuse, pre-drain, release, or escalate** — with a human check on risky calls.
+**store, reuse, pre-drain, release, escalate, or filter** — with a human check on risky calls.
 
 > Simulation only — **not an official flood warning**. Never drink stormwater.
 > Follow Miami-Dade County and NWS alerts; call 911 in an emergency.
@@ -16,14 +16,16 @@ A Python application that does everything the Flood Looper Gemini Gem does, plus
 - **Sensor layer** — reads real Pi hardware when present (HC-SR04 tank ultrasonic, MCP3008 soil + water quality); falls back to clearly-labeled SIMULATED values for development
 - **Live data** — fetches NWS rain forecasts and NOAA tide predictions; says "couldn't verify" instead of guessing
 - **Prediction accuracy tracking** — stores 2h/6h tank estimates and scores them against later actual readings
-- **Self-test** — 10 standard scenarios with the team answer key, scored automatically
+- **Reverse osmosis (RO) filter option** — the system can choose FILTER to clean salty or cloudy water it can't release or is storing
+- **Self-test** — 10 v1 scenarios (match the Gem) + 8 RO scenarios, scored automatically
 
 ## Install & run
 
 ```bash
 python3 flood_looper.py          # GUI dashboard
-python3 flood_looper.py --test   # run the 10-scenario test
-python3 flood_looper.py --cli heavy,damp,55,normal,clear,no   # one-shot decision
+python3 flood_looper.py --test   # run all 18 test scenarios
+python3 flood_looper.py heavy,damp,55,normal,clear,no          # one-shot decision
+python3 flood_looper.py none,damp,35,normal,clear,yes,ready    # with RO status
 python3 flood_looper.py --daemon # kiosk loop: sensors -> decide -> log every 15 min
 ```
 
@@ -36,17 +38,47 @@ Team-written **rules, not trained machine learning**. Eight rules fire in order;
 first match wins. Risk levels and tank predictions are simple estimates. That is a
 design choice for a safety system: every decision can be explained.
 
-1. Salty or muddy water → no reuse; STORE for treatment
+1. Salty or muddy water → no reuse. Muddy: STORE to settle. Salty: FILTER if RO is ready, else STORE. If the tank is 80%+, RELEASE or ESCALATE instead
 2. Tank ≥ 80% or king tide + heavy rain → RELEASE, or ESCALATE if tide blocks outflow
 3. Saturated soil → no irrigation; STORE if room
 4. Heavy rain + dry/damp soil + room → PRE-DRAIN by irrigating
 5. No rain + dry soil → REUSE
 6. High tide + gate closed → STORE / backup pump, human review
-7. Cloudy water → irrigation only, human review
+7. Cloudy water → FILTER if RO is ready, else irrigation only with human review
 8. Anything else → STORE and monitor
 
+When rules 3 or 6 choose STORE and the water is cloudy, the RO filter runs while it is stored.
+
 Human check fires on: tank ≥ 80%, high/king tide, salty/muddy/cloudy water,
-RELEASE/ESCALATE, or prediction error > 20 points.
+RELEASE/ESCALATE/FILTER, or prediction error > 20 points.
+
+## Reverse osmosis filter
+
+The FILTER action cleans stored water that can't be released or reused as is.
+
+**Treatment train:** first-flush diverter → settling → 5-micron sediment prefilter →
+activated carbon → booster pump → RO membrane.
+
+**Where the water goes:**
+- Clean water (permeate) → non-potable reuse: irrigation or business supply. **Never drinking water.**
+- Brine (reject water with the salt and dirt) → separate brine tank. Released only at low or
+  normal tide with the gate open. Never used for irrigation.
+
+**When the system will NOT filter:**
+| Situation | What it does instead | Why |
+|---|---|---|
+| Muddy water | STORE to settle | Mud clogs RO membranes |
+| Tank 80%+ | RELEASE or ESCALATE | RO is slow; it can't make room fast enough |
+| RO `clogged` | STORE, human check | Prefilter or membrane needs service |
+| RO `brine_full` | STORE, human check | Nowhere for the reject water to go |
+| Clear, non-salty water | normal rules | It doesn't need filtering |
+
+**RO status** (`none`, `ready`, `clogged`, `brine_full`) comes from sensors on the Pi, or a
+dropdown in the GUI. `none` means no RO unit and gives the same answers as the Gem.
+
+**Honest limits:** RO is a water-quality fix, not flood control. Small units are slow and
+typically waste a large share of their feed water as brine. Recovery rate and salt rejection
+must be measured on the team's own unit.
 
 ## Files
 
@@ -57,12 +89,13 @@ RELEASE/ESCALATE, or prediction error > 20 points.
 | `db.py` | SQLite logging and CSV export |
 | `sensors.py` | Pi sensor layer with simulation fallback |
 | `weather.py` | NWS + NOAA lookups ("couldn't verify" fallback) |
-| `scenarios.py` | 10 test scenarios + answer key |
+| `scenarios.py` | 18 test scenarios (10 v1 + 8 RO) + answer key |
 
 ## Hardware notes (Raspberry Pi)
 
 - **Tank level:** HC-SR04 ultrasonic on GPIO 4 (trigger) / 17 (echo); calibrate `TANK_DEPTH_CM` in `sensors.py` with a known fill level
 - **Soil moisture:** capacitive probe via MCP3008 ADC channel 0
 - **Water quality:** turbidity (ch 1) and conductivity (ch 2) for cloudy/muddy/salty
+- **RO filter:** TDS probes before (ch 3) and after (ch 4) the membrane; prefilter pressure switch on GPIO 27; brine tank float switch on GPIO 22. Salt rejection under 90% marks the filter `clogged`
 - **Verify** the NOAA tide station id in `weather.py` at tidesandcurrents.noaa.gov
 - Headless Pi: use `--daemon` or `--cli`; GUI needs the desktop
