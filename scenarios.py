@@ -1,7 +1,7 @@
 """Ten standard test scenarios for Flood Looper (same ones the Gem uses).
 Expected actions follow the team answer key. Run test scores the engine against them.
 Scenarios 1-10 have no RO unit (v1, matches the Gem). Scenarios 11-18 test the
-reverse osmosis FILTER option."""
+reverse osmosis FILTER option. Scenarios 19-21 test a closed gate at normal tide."""
 
 SCENARIOS = [
     {"rain": "none", "soil": "dry", "tank": 30, "tide": "normal", "water": "clear", "salty": False, "expected": "REUSE"},
@@ -23,6 +23,10 @@ SCENARIOS = [
     {"rain": "heavy", "soil": "saturated", "tank": 85, "tide": "king tide", "water": "clear", "salty": True, "ro": "ready", "expected": "ESCALATE"},
     {"rain": "none", "soil": "damp", "tank": 40, "tide": "normal", "water": "cloudy", "salty": True, "ro": "brine_full", "expected": "STORE"},
     {"rain": "light", "soil": "damp", "tank": 50, "tide": "high", "water": "clear", "salty": False, "gate": "closed", "ro": "ready", "expected": "STORE"},
+    # --- Gate closed at a normal tide: release is impossible ---
+    {"rain": "heavy", "soil": "damp", "tank": 81, "tide": "normal", "water": "muddy", "salty": True, "gate": "closed", "ro": "ready", "expected": "ESCALATE"},
+    {"rain": "none", "soil": "dry", "tank": 85, "tide": "normal", "water": "clear", "salty": False, "gate": "closed", "expected": "ESCALATE"},
+    {"rain": "light", "soil": "saturated", "tank": 75, "tide": "normal", "water": "clear", "salty": False, "gate": "closed", "expected": "ESCALATE"},
 ]
 
 def run():

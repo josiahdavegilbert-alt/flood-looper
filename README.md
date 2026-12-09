@@ -24,7 +24,7 @@ A Python application that does everything the Flood Looper Gemini Gem does, plus
 
 ```bash
 python3 flood_looper.py          # GUI dashboard
-python3 flood_looper.py --test   # run all 18 test scenarios
+python3 flood_looper.py --test   # run all 21 test scenarios
 python3 flood_looper.py heavy,damp,55,normal,clear,no          # one-shot decision
 python3 flood_looper.py none,damp,35,normal,clear,yes,ready    # with RO status
 python3 flood_looper.py --daemon # kiosk loop: sensors -> decide -> log every 15 min
@@ -39,8 +39,8 @@ Team-written **rules, not trained machine learning**. Eight rules fire in order;
 first match wins. Risk levels and tank predictions are simple estimates. That is a
 design choice for a safety system: every decision can be explained.
 
-1. Salty or muddy water → no reuse. Muddy: STORE to settle. Salty: FILTER if RO is ready, else STORE. If the tank is 80%+, RELEASE or ESCALATE instead
-2. Tank ≥ 80% or king tide + heavy rain → RELEASE, or ESCALATE if tide blocks outflow
+1. Salty or muddy water → no reuse. Muddy: STORE to settle. Salty: FILTER if RO is ready, else STORE. If the tank is 80%+, RELEASE (or ESCALATE if the gate is closed or it's a king tide) instead
+2. Tank ≥ 80% or king tide + heavy rain → RELEASE, or ESCALATE if the gate is closed or it's a king tide
 3. Saturated soil → no irrigation; STORE if room
 4. Heavy rain + dry/damp soil + room → PRE-DRAIN by irrigating
 5. No rain + dry soil → REUSE

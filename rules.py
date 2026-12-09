@@ -32,7 +32,9 @@ def decide(rain, soil, tank, tide, water, salty, gate="open", ro="none"):
     below 80% (RO is slow, so it never replaces releasing a nearly full tank)."""
     tank = float(tank)
     ro_ok = ro == "ready"
-    blocked = tide == "king tide" or (tide == "high" and gate == "closed")
+    # Release is impossible when the tide gate is closed, or at a king tide
+    # (canal water is higher than the outfall, so the one-way gate stays shut).
+    blocked = gate == "closed" or tide == "king tide"
 
     # 1. Salty or muddy water
     if salty or water == "muddy":
@@ -54,12 +56,15 @@ def decide(rain, soil, tank, tide, water, salty, gate="open", ro="none"):
     # 2. Tank >= 80% or king tide + heavy rain
     if tank >= 80 or (tide == "king tide" and rain in ("heavy", "extreme")):
         if blocked or tide == "king tide":
-            return _res("ESCALATE", "Tank full or king tide + heavy rain and release blocked: human oversight.",
+            return _res("ESCALATE", "Tank 80%+ or king tide + heavy rain, and the gate can't release: human oversight.",
                         True, tank, tide, rain, 2)
         return _res("RELEASE", "Tank at/above 80%: make room now.", True, tank, tide, rain, 2)
     # 3. Saturated soil
     if soil == "saturated":
         if tank >= 70:
+            if blocked:
+                return _res("ESCALATE", "Saturated soil, tank nearly full and the gate can't release: human oversight.",
+                            True, tank, tide, rain, 3)
             return _res("RELEASE", "Saturated soil blocks irrigation and tank nearly full.", True, tank, tide, rain, 3)
         return _store(water, ro_ok, "Saturated soil blocks irrigation; tank has room.", False, tank, tide, rain, 3)
     # 4. Heavy rain + dry/damp soil + room

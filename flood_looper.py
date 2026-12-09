@@ -55,9 +55,9 @@ def cli(args):
                   f"{x['inputs']['rain']}/{x['inputs']['soil']}/{x['inputs']['tank']}%/"
                   f"{x['inputs']['tide']}/{x['inputs']['water']}")
         n = len(results)
-        print(f"Score: {score}/{n}  (v1 scenarios 1-10: "
-              f"{sum(x['correct'] for x in results[:10])}/10, RO scenarios 11-{n}: "
-              f"{sum(x['correct'] for x in results[10:])}/{n - 10})")
+        print(f"Score: {score}/{n}  (v1 1-10: {sum(x['correct'] for x in results[:10])}/10, "
+              f"RO 11-18: {sum(x['correct'] for x in results[10:18])}/8, "
+              f"gate 19-{n}: {sum(x['correct'] for x in results[18:])}/{n - 18})")
         return
     if args.daemon:
         import time
@@ -254,7 +254,7 @@ def gui():
     # ---- RUN TEST ----
     ft = frame(" 🧪 RUN TEST ")
     cols = ("n", "inputs", "expected", "got", "correct")
-    tree = ttk.Treeview(ft, columns=cols, show="headings", height=18)
+    tree = ttk.Treeview(ft, columns=cols, show="headings", height=21)
     for c, w in zip(cols, (30, 320, 90, 90, 60)):
         tree.heading(c, text=c.upper()); tree.column(c, width=w)
     tree.grid(row=0, column=0, sticky="we")
@@ -275,7 +275,7 @@ def gui():
         misses = [x["n"] for x in results if not x["correct"]]
         lbl.configure(text=f"Score: {score}/{len(results)}" + (f"   Misses: {misses}" if misses else "   All correct"))
 
-    ttk.Button(ft, text="▶ RUN ALL TESTS (10 v1 + 8 RO)", command=do_test).grid(row=2, column=0, pady=6, sticky="w")
+    ttk.Button(ft, text="▶ RUN ALL TESTS", command=do_test).grid(row=2, column=0, pady=6, sticky="w")
 
     # ---- LOG ----
     fg_ = frame(" 📝 LOG ")
@@ -315,7 +315,7 @@ def gui():
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Flood Looper Control - Block 4")
     ap.add_argument("--cli", action="store_true", help="terminal mode")
-    ap.add_argument("--test", action="store_true", help="run all test scenarios (10 v1 + 8 RO)")
+    ap.add_argument("--test", action="store_true", help="run all test scenarios")
     ap.add_argument("--daemon", action="store_true", help="loop: read sensors, decide, log")
     ap.add_argument("--interval", type=int, default=15, help="daemon minutes between readings")
     ap.add_argument("inputs", nargs="?", help="one-shot inputs: rain, soil, tank percent, tide, water, salty yes/no, optional RO status")
