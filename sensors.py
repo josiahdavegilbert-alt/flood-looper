@@ -4,18 +4,21 @@ Real hardware is used when present; otherwise SIMULATED values are returned
 and clearly labeled. The app never presents a simulated value as a live one.
 
 Suggested wiring (all optional):
-  - Tank level: HC-SR04 ultrasonic (gpiozero DistanceSensor, echo=17, trigger=4)
+  - Tank level: JSN-SR04T waterproof ultrasonic (HC-SR04 compatible; gpiozero
+    DistanceSensor, echo=17 through a 1k/2k voltage divider, trigger=4).
+    Mount it at least 25 cm above the highest water level (blind zone).
   - Soil moisture: capacitive probe on MCP3008 ADC channel 0 (spidev)
   - Water quality: turbidity + conductivity analog sensors on MCP3008 ch 1-2
   - RO filter: TDS probes before (ch 3) and after (ch 4) the membrane,
-    prefilter pressure switch (GPIO 27, closed = clogged),
+    RO low-pressure switch after the prefilter (GPIO 27). It is closed while
+    pressure is OK and OPENS when the prefilter clogs or feed pressure drops,
     brine tank float switch (GPIO 22, closed = full)
 Tank geometry constants are team estimates - calibrate with a known fill."""
 import random
 
 TANK_DEPTH_CM = 120.0      # distance sensor to empty bottom
 TANK_MAX_L = 1000.0        # full volume
-SENSOR_OFF_CM = 5.0        # dead zone at the sensor
+SENSOR_OFF_CM = 25.0       # JSN-SR04T blind zone: readings closer than this are not trusted
 
 
 def _have(module):
@@ -96,7 +99,8 @@ def read_ro():
             from gpiozero import Button
             import spidev
             clog = Button(27, pull_up=True); brine = Button(22, pull_up=True)
-            clogged, full = clog.is_pressed, brine.is_pressed
+            clogged = not clog.is_pressed     # low-pressure switch opens on low pressure
+            full = brine.is_pressed           # float switch closes when brine tank is full
             clog.close(); brine.close()
             spi = spidev.SpiDev(); spi.open(0, 0)
             tds_in, tds_out = _mcp3008(spi, 3), _mcp3008(spi, 4)

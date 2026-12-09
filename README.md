@@ -81,6 +81,8 @@ dropdown in the GUI. `none` means no RO unit and gives the same answers as the G
 typically waste a large share of their feed water as brine. Recovery rate and salt rejection
 must be measured on the team's own unit.
 
+See **[PARTS.md](PARTS.md)** for the full parts list, where to buy each part, and wiring.
+
 ## Files
 
 | File | Purpose |
@@ -95,9 +97,9 @@ must be measured on the team's own unit.
 
 ## Hardware notes (Raspberry Pi)
 
-- **Tank level:** HC-SR04 ultrasonic on GPIO 4 (trigger) / 17 (echo); calibrate `TANK_DEPTH_CM` in `sensors.py` with a known fill level
+- **Tank level:** JSN-SR04T waterproof ultrasonic on GPIO 4 (trigger) / 17 (echo, through a 1k/2k voltage divider); mount 25 cm+ above max water; calibrate `TANK_DEPTH_CM` in `sensors.py` with a known fill level
 - **Soil moisture:** capacitive probe via MCP3008 ADC channel 0
 - **Water quality:** turbidity (ch 1) and conductivity (ch 2) for cloudy/muddy/salty
-- **RO filter:** TDS probes before (ch 3) and after (ch 4) the membrane; prefilter pressure switch on GPIO 27; brine tank float switch on GPIO 22. Salt rejection under 90% marks the filter `clogged`
+- **RO filter:** TDS probes before (ch 3) and after (ch 4) the membrane; RO low-pressure switch on GPIO 27 (opens when the prefilter clogs); brine tank float switch on GPIO 22. Salt rejection under 90% marks the filter `clogged`
 - **Verify** the NOAA tide station id in `weather.py` at tidesandcurrents.noaa.gov
 - Headless Pi: use `--daemon` or `--cli`; GUI needs the desktop
