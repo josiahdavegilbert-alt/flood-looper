@@ -32,6 +32,7 @@ CAB0, CAB1 = 495, 572                               # control cabinet x-range
 WALL0, WALL1 = 610, 620                             # seawall
 OUT_Y = G + 132                                     # outfall pipe height
 SPRINKLERS = (345, 390, 435)
+RO_CARTS = ((CAB0 + 40, "S"), (CAB0 + 53, "C"), (CAB0 + 66, "M"))   # x, label
 
 
 def _f(size, bold=False):
@@ -213,17 +214,24 @@ class SystemView:
         c.create_rectangle(CAB0, G - 115, CAB1, G, fill="#4a5560", outline="#9aa0a6", width=2)
         c.create_line(CAB1 - 10, G - 115, CAB1 - 10, G - 140, fill="#9aa0a6", width=2)  # antenna
         c.create_oval(CAB1 - 14, G - 144, CAB1 - 6, G - 136, fill="#9aa0a6", outline="")
-        c.create_rectangle(CAB0 + 6, G - 108, CAB0 + 40, G - 90, fill="#2f855a", outline="")
-        self._label(CAB0 + 23, G - 99, "Pi", color="white", size=7, bold=True)
+        c.create_rectangle(CAB0 + 6, G - 111, CAB0 + 36, G - 97, fill="#2f855a", outline="")
+        self._label(CAB0 + 21, G - 104, "Pi", color="white", size=7, bold=True)
         led = "#fc8181" if a == "ESCALATE" and (self.tick // 4) % 2 else (
             "#48bb78" if a else "#ecc94b")
-        c.create_oval(CAB0 + 48, G - 106, CAB0 + 58, G - 96, fill=led, outline="")
+        c.create_oval(CAB0 + 50, G - 110, CAB0 + 59, G - 101, fill=led, outline="")
         c.create_oval(CAB0 + 10, G - 30, CAB0 + 34, G - 6, fill="#2d3748", outline="#9aa0a6")
         self._label(CAB0 + 22, G - 18, "pump", size=6)
-        for i, rx in enumerate((CAB0 + 44, CAB0 + 58)):  # RO cartridges
-            c.create_rectangle(rx, G - 84, rx + 10, G - 34, fill=RO_COLOR[ro], outline="#cfe8f7",
+        # RO treatment train: sediment prefilter -> carbon prefilter -> RO membrane
+        for rx, tag in RO_CARTS:
+            c.create_rectangle(rx, G - 84, rx + 9, G - 36, fill=RO_COLOR[ro], outline="#cfe8f7",
                                dash=(2, 2) if ro == "none" else None)
-        self._label(CAB0 + 56, G - 28, "RO" if ro != "none" else "no RO", size=6)
+            self._label(rx + 4.5, G - 90, tag, size=6, bold=True,
+                        color="#eaf6ff" if ro != "none" else "#8fb8cc")
+        c.create_rectangle(RO_CARTS[2][0] - 1, G - 85, RO_CARTS[2][0] + 10, G - 35,
+                           outline="#f6d365", width=1)                         # highlight the membrane
+        self._label(CAB0 + 58, G - 9, "RO unit" if ro != "none" else "no RO", size=6)
+        self._label(CAB0 - 8, G - 104, "S = sediment  C = carbon  M = RO membrane",
+                    size=6, anchor="e", color="#f6d365" if ro != "none" else "#8fb8cc")
         self._label((CAB0 + CAB1) / 2, G - 150, "CONTROL\nCABINET", size=7, bold=True)
         # brine tank
         bx0, bx1 = CAB1 + 6, WALL0 - 6
@@ -268,6 +276,9 @@ class SystemView:
                             size=7, anchor="e")
         elif a == "FILTER":
             self._flow(riser, "#90cdf4")
+            (sx, _), (cx, _), (mx, _) = RO_CARTS
+            self._flow((CAB0 + 30, G - 22, sx + 4, G - 22, sx + 4, G - 80, cx + 4, G - 80,
+                        cx + 4, G - 40, mx + 4, G - 40, mx + 4, G - 80), "#90cdf4", 2)
             self._flow(sprinkler_line, "#48bb78")
             self._flow((CAB1, G - 40, bx0, G - 40), "#d9c27a")
         elif a == "RELEASE" and gate_open:
