@@ -28,6 +28,8 @@ SAFETY = ("Simulation only - not an official flood warning. Never drink stormwat
 OPTS_RAIN = ["none", "light", "heavy", "extreme"]
 OPTS_SOIL = ["dry", "damp", "saturated"]
 OPTS_TIDE = ["low", "normal", "high", "king tide"]
+OPTS_CANAL = ["low", "normal", "high"]
+OPTS_ENV = ["coastal", "inland"]
 OPTS_WATER = ["clear", "cloudy", "muddy"]
 OPTS_RO = list(rules.RO_STATES)
 OPTS_GATE = ["auto", "open", "closed"]
@@ -36,9 +38,9 @@ BRINE_NOTE = ("🧂 BRINE: reject water stays in the brine tank. Release it only
 
 
 def resolve_gate(gate, tide):
-    """The seawall tide gate is one-way and works by itself: it shuts when the canal is
-    high (high or king tide) and opens when the canal is low (low or normal tide).
-    'auto' follows the tide; 'open'/'closed' are manual overrides for testing."""
+    """The outfall gate is one-way and works by itself: it shuts when the water outside is
+    high (high or king tide on the coast, a high canal inland) and opens otherwise.
+    'auto' follows that level; 'open'/'closed' are manual overrides for testing."""
     if gate in ("open", "closed"):
         return gate
     return "closed" if tide in ("high", "king tide") else "open"
@@ -53,14 +55,20 @@ def site_line(site):
     return f"\n📍 SITE: {e}, FEMA zone {site.get('flood_zone', 'unknown')}{flag}"
 
 
-def run_decision(rain, soil, tank, tide, water, salty, gate="auto", mode="MANUAL", ro="none", site=None):
+def run_decision(rain, soil, tank, tide, water, salty, gate="auto", mode="MANUAL", ro="none",
+                 site=None, env="coastal"):
+    """env: 'coastal' uses the tide. 'inland' has no tide: the 'tide' value is then the
+    canal level (low / normal / high), and there is no king tide."""
+    if env == "inland" and tide not in OPTS_CANAL:
+        tide = "normal"
     gate = resolve_gate(gate, tide)
     relevant = bool(site and site.get("elev_relevant"))
     elev = site.get("elev_ft") if site else None
     d = rules.decide(rain, soil, float(tank), tide, water, salty, gate, ro, relevant)
     p = rules.predict(float(tank), rain, soil, tide, d["action"], elev)
     rec = dict(rain=rain, soil=soil, tank=float(tank), tide=tide, water=water,
-               salty=salty, gate=gate, ro=ro, pred_2h=p["tank_2h"], pred_6h=p["tank_6h"], **d)
+               salty=salty, gate=gate, ro=ro, env=env,
+               pred_2h=p["tank_2h"], pred_6h=p["tank_6h"], **d)
     if site:
         rec.update(lat=site.get("lat"), lon=site.get("lon"), elev_ft=elev,
                    flood_zone=site.get("flood_zone"))
@@ -158,6 +166,26 @@ def gui():
         ttk.Spinbox(parent, textvariable=var, from_=0, to=100, width=6).grid(row=row, column=1, sticky="w")
         return var
 
+    def tide_pick(parent, coastal_label, inland_label, row):
+        """Tide dropdown that becomes a Canal level dropdown when the site is inland.
+        Returns (variable, apply_env)."""
+        lab = tk.Label(parent, text=coastal_label, bg=bg, fg="#8fb8cc")
+        lab.grid(row=row, column=0, sticky="w", pady=3)
+        var = tk.StringVar(value="normal")
+        cb = ttk.Combobox(parent, textvariable=var, values=OPTS_TIDE, state="readonly", width=18)
+        cb.grid(row=row, column=1, sticky="w")
+
+        def apply_env(env):
+            if env == "inland":
+                lab.configure(text=inland_label)
+                cb.configure(values=OPTS_CANAL)
+                if var.get() not in OPTS_CANAL:
+                    var.set("normal")
+            else:
+                lab.configure(text=coastal_label)
+                cb.configure(values=OPTS_TIDE)
+        return var, apply_env
+
     def site_box(parent, row):
         """Optional lat/lon boxes + CHECK SITE. Returns a function giving the checked site
         (dict) or None. Editing the coordinates clears the old check."""
@@ -216,10 +244,14 @@ def gui():
         out.configure(state="disabled")
 
     def _link(vars_, view):
-        """Redraw the diagram whenever any input changes. Gate 'auto' follows the tide."""
+        """Redraw the diagram whenever any input changes. Gate 'auto' follows the tide
+        (coastal) or the canal level (inland)."""
         def push(*_):
             st = {k: (var.get() == "yes" if k == "salty" else var.get())
                   for k, var in vars_.items()}
+            env = st.pop("env", "coastal")
+            if env == "inland" and st.get("tide") not in OPTS_CANAL:
+                st["tide"] = "normal"
             if "gate" in st:
                 st["gate"] = resolve_gate(st["gate"], st.get("tide", "normal"))
             view.set_state(**st)
@@ -229,20 +261,24 @@ def gui():
 
     # ---- MANUAL ----
     fm = frame(" 🟢 MANUAL ")
-    v = {"rain": pick(fm, "Rain", OPTS_RAIN, "none", 0),
-         "soil": pick(fm, "Soil", OPTS_SOIL, "dry", 1),
-         "tank": num(fm, "Tank % full", 50, 2),
-         "tide": pick(fm, "Tide", OPTS_TIDE, "normal", 3),
-         "gate": pick(fm, "Gate (auto follows tide)", OPTS_GATE, "auto", 4),
-         "water": pick(fm, "Water", OPTS_WATER, "clear", 5),
-         "salty": pick(fm, "Salty?", ["no", "yes"], "no", 6),
-         "ro": pick(fm, "RO filter", OPTS_RO, "ready", 7)}
+    m_env = pick(fm, "Environment", OPTS_ENV, "coastal", 0)
+    m_tide, m_tide_apply = tide_pick(fm, "Tide", "Canal level", 4)
+    v = {"env": m_env,
+         "rain": pick(fm, "Rain", OPTS_RAIN, "none", 1),
+         "soil": pick(fm, "Soil", OPTS_SOIL, "dry", 2),
+         "tank": num(fm, "Tank % full", 50, 3),
+         "tide": m_tide,
+         "gate": pick(fm, "Gate (auto follows tide/canal)", OPTS_GATE, "auto", 5),
+         "water": pick(fm, "Water", OPTS_WATER, "clear", 6),
+         "salty": pick(fm, "Salty?", ["no", "yes"], "no", 7),
+         "ro": pick(fm, "RO filter", OPTS_RO, "ready", 8)}
+    m_env.trace_add("write", lambda *_: m_tide_apply(m_env.get()))
     mview = visual.SystemView(fm)
-    mview.grid(row=0, column=2, rowspan=12, padx=16, pady=6, sticky="n")
+    mview.grid(row=0, column=2, rowspan=13, padx=16, pady=6, sticky="n")
     _link(v, mview)
     out = tk.Text(fm, height=14, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
-    out.grid(row=9, column=0, columnspan=2, sticky="we", pady=12, padx=4)
-    manual_site = site_box(fm, 10)
+    out.grid(row=10, column=0, columnspan=2, sticky="we", pady=12, padx=4)
+    manual_site = site_box(fm, 11)
 
     def do_manual():
         try:
@@ -250,39 +286,45 @@ def gui():
             rid, d, p = run_decision(v["rain"].get(), v["soil"].get(), v["tank"].get(),
                                      v["tide"].get(), v["water"].get(),
                                      v["salty"].get() == "yes", v["gate"].get(), "MANUAL",
-                                     v["ro"].get(), site)
-            show_result(out, "🟢 MANUAL MODE", d, p, rid, float(v["tank"].get()), site)
+                                     v["ro"].get(), site, v["env"].get())
+            show_result(out, "🟢 MANUAL MODE (" + v["env"].get() + ")", d, p, rid,
+                        float(v["tank"].get()), site)
             mview.set_action(d["action"])
         except Exception as e:
             messagebox.showerror("Input error", str(e))
-    ttk.Button(fm, text="▶ RUN DECISION", command=do_manual).grid(row=8, column=0, pady=8, sticky="w")
+    ttk.Button(fm, text="▶ RUN DECISION", command=do_manual).grid(row=9, column=0, pady=8, sticky="w")
 
     # ---- LIVE ----
     fl = frame(" 🔴 LIVE ")
-    ttk.Label(fl, text="Fetches NWS Miami rain + NOAA tide; sensors fill the rest.",
+    ttk.Label(fl, text="Fetches NWS rain (and NOAA tide when Coastal); sensors fill the rest.",
               background=bg, foreground="#8fb8cc").grid(row=0, column=0, columnspan=2, sticky="w")
-    lv = {"rain": pick(fl, "Rain (from forecast)", OPTS_RAIN, "none", 1),
-          "tide": pick(fl, "Tide (from NOAA)", OPTS_TIDE, "normal", 2),
-          "soil": pick(fl, "Soil", OPTS_SOIL, "dry", 3),
-          "tank": num(fl, "Tank % full", 50, 4),
-          "water": pick(fl, "Water", OPTS_WATER, "clear", 5),
-          "salty": pick(fl, "Salty?", ["no", "yes"], "no", 6),
-          "ro": pick(fl, "RO filter", OPTS_RO, "ready", 7),
-          "gate": pick(fl, "Gate (auto follows tide)", OPTS_GATE, "auto", 8)}
+    l_env = pick(fl, "Environment", OPTS_ENV, "coastal", 1)
+    l_tide, l_tide_apply = tide_pick(fl, "Tide (from NOAA)", "Canal level (manual)", 3)
+    lv = {"env": l_env,
+          "rain": pick(fl, "Rain (from forecast)", OPTS_RAIN, "none", 2),
+          "tide": l_tide,
+          "soil": pick(fl, "Soil", OPTS_SOIL, "dry", 4),
+          "tank": num(fl, "Tank % full", 50, 5),
+          "water": pick(fl, "Water", OPTS_WATER, "clear", 6),
+          "salty": pick(fl, "Salty?", ["no", "yes"], "no", 7),
+          "ro": pick(fl, "RO filter", OPTS_RO, "ready", 8),
+          "gate": pick(fl, "Gate (auto follows tide/canal)", OPTS_GATE, "auto", 9)}
+    l_env.trace_add("write", lambda *_: l_tide_apply(l_env.get()))
     lview = visual.SystemView(fl)
-    lview.grid(row=0, column=2, rowspan=14, padx=16, pady=6, sticky="n")
+    lview.grid(row=0, column=2, rowspan=15, padx=16, pady=6, sticky="n")
     _link(lv, lview)
     stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc")
-    stat.grid(row=10, column=0, columnspan=2, sticky="w")
+    stat.grid(row=11, column=0, columnspan=2, sticky="w")
     lout = tk.Text(fl, height=12, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
-    lout.grid(row=11, column=0, columnspan=2, sticky="we", pady=10, padx=4)
-    live_site = site_box(fl, 12)
+    lout.grid(row=12, column=0, columnspan=2, sticky="we", pady=10, padx=4)
+    live_site = site_box(fl, 13)
 
     def fetch_live():
         import weather
         site = live_site()
+        inland = lv["env"].get() == "inland"
         fc = weather.get_forecast(site["lat"], site["lon"]) if site else weather.get_forecast()
-        tide, tsrc = weather.get_tide()
+        tide, tsrc = (None, None) if inland else weather.get_tide()
         if fc is None and tide is None:
             stat.configure(text="Real data: No - couldn't verify any source. Use Manual.")
             return
@@ -295,17 +337,20 @@ def gui():
         if tide: parts.append("tide ✓")
         stat.configure(text="Real data: " + (", ".join(parts) if parts else "No")
                        + "  |  Sources: NWS api.weather.gov"
-                       + (f", NOAA station {weather.NOAA_STATION} (verify id)" if tide else ""))
-    ttk.Button(fl, text="🌐 FETCH LIVE DATA", command=fetch_live).grid(row=9, column=0, pady=6, sticky="w")
+                       + (f", NOAA station {weather.NOAA_STATION} (verify id)" if tide else "")
+                       + ("  |  Inland: set the canal level by hand" if inland else ""))
+    ttk.Button(fl, text="🌐 FETCH LIVE DATA", command=fetch_live).grid(row=10, column=0, pady=6, sticky="w")
 
     def do_live():
         site = live_site()
         rid, d, p = run_decision(lv["rain"].get(), lv["soil"].get(), lv["tank"].get(),
                                  lv["tide"].get(), lv["water"].get(),
-                                 lv["salty"].get() == "yes", lv["gate"].get(), "LIVE", lv["ro"].get(), site)
-        show_result(lout, "🔴 LIVE MODE", d, p, rid, float(lv["tank"].get()), site)
+                                 lv["salty"].get() == "yes", lv["gate"].get(), "LIVE", lv["ro"].get(),
+                                 site, lv["env"].get())
+        show_result(lout, "🔴 LIVE MODE (" + lv["env"].get() + ")", d, p, rid,
+                    float(lv["tank"].get()), site)
         lview.set_action(d["action"])
-    ttk.Button(fl, text="▶ RUN DECISION", command=do_live).grid(row=9, column=1, pady=6, sticky="w")
+    ttk.Button(fl, text="▶ RUN DECISION", command=do_live).grid(row=10, column=1, pady=6, sticky="w")
 
     # ---- SENSORS ----
     fs = frame(" 🔌 SENSORS ")

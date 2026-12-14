@@ -14,13 +14,14 @@ CREATE TABLE IF NOT EXISTS readings (
   pred_2h REAL, pred_6h REAL,
   alert_sent INTEGER DEFAULT 0,
   ro TEXT DEFAULT 'none',
-  lat REAL, lon REAL, elev_ft REAL, flood_zone TEXT
+  lat REAL, lon REAL, elev_ft REAL, flood_zone TEXT,
+  env TEXT DEFAULT 'coastal'
 );
 """
 
 # columns added after the first release: upgraded in place on older databases
 LATER_COLUMNS = (("ro", "TEXT DEFAULT 'none'"), ("lat", "REAL"), ("lon", "REAL"),
-                 ("elev_ft", "REAL"), ("flood_zone", "TEXT"))
+                 ("elev_ft", "REAL"), ("flood_zone", "TEXT"), ("env", "TEXT DEFAULT 'coastal'"))
 
 def _conn():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -45,14 +46,15 @@ def log(r, mode):
         c.execute("""INSERT INTO readings
           (ts, mode, rain, soil, tank, tide, gate, water, salty, action, risk,
            human_check, rule, why, pred_2h, pred_6h, alert_sent, ro,
-           lat, lon, elev_ft, flood_zone)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           lat, lon, elev_ft, flood_zone, env)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (datetime.datetime.now().isoformat(timespec="seconds"), mode,
            r["rain"], r["soil"], r["tank"], r["tide"], r.get("gate", "open"),
            r["water"], int(r["salty"]), r["action"], r["risk"],
            int(r["human_check"]), r["rule"], r["why"],
            r.get("pred_2h"), r.get("pred_6h"), 0, r.get("ro", "none"),
-           _round(r.get("lat")), _round(r.get("lon")), r.get("elev_ft"), r.get("flood_zone")))
+           _round(r.get("lat")), _round(r.get("lon")), r.get("elev_ft"), r.get("flood_zone"),
+           r.get("env", "coastal")))
         return c.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 def rows(limit=200):
