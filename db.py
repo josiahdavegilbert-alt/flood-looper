@@ -13,9 +13,14 @@ CREATE TABLE IF NOT EXISTS readings (
   action TEXT, risk TEXT, human_check INTEGER, rule INTEGER, why TEXT,
   pred_2h REAL, pred_6h REAL,
   alert_sent INTEGER DEFAULT 0,
-  ro TEXT DEFAULT 'none'
+  ro TEXT DEFAULT 'none',
+  lat REAL, lon REAL, elev_ft REAL, flood_zone TEXT
 );
 """
+
+# columns added after the first release: upgraded in place on older databases
+LATER_COLUMNS = (("ro", "TEXT DEFAULT 'none'"), ("lat", "REAL"), ("lon", "REAL"),
+                 ("elev_ft", "REAL"), ("flood_zone", "TEXT"))
 
 def _conn():
     os.makedirs(os.path.dirname(DB_PATH), exist_ok=True)
@@ -27,20 +32,27 @@ def init():
     with _conn() as c:
         c.executescript(SCHEMA)
         cols = [r[1] for r in c.execute("PRAGMA table_info(readings)")]
-        if "ro" not in cols:   # upgrade databases made before the RO filter
-            c.execute("ALTER TABLE readings ADD COLUMN ro TEXT DEFAULT 'none'")
+        for name, typ in LATER_COLUMNS:
+            if name not in cols:
+                c.execute(f"ALTER TABLE readings ADD COLUMN {name} {typ}")
+
+def _round(v):
+    """Coordinates are stored to 3 decimals (about 100 m) to limit location detail."""
+    return None if v is None else round(float(v), 3)
 
 def log(r, mode):
     with _conn() as c:
         c.execute("""INSERT INTO readings
           (ts, mode, rain, soil, tank, tide, gate, water, salty, action, risk,
-           human_check, rule, why, pred_2h, pred_6h, alert_sent, ro)
-          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+           human_check, rule, why, pred_2h, pred_6h, alert_sent, ro,
+           lat, lon, elev_ft, flood_zone)
+          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
           (datetime.datetime.now().isoformat(timespec="seconds"), mode,
            r["rain"], r["soil"], r["tank"], r["tide"], r.get("gate", "open"),
            r["water"], int(r["salty"]), r["action"], r["risk"],
            int(r["human_check"]), r["rule"], r["why"],
-           r.get("pred_2h"), r.get("pred_6h"), 0, r.get("ro", "none")))
+           r.get("pred_2h"), r.get("pred_6h"), 0, r.get("ro", "none"),
+           _round(r.get("lat")), _round(r.get("lon")), r.get("elev_ft"), r.get("flood_zone")))
         return c.execute("SELECT last_insert_rowid()").fetchone()[0]
 
 def rows(limit=200):

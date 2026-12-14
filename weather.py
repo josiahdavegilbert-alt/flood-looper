@@ -12,9 +12,10 @@ Team-chosen rain thresholds (not an official standard):
 """
 import json
 
-LAT, LON = 25.7617, -80.1918          # Miami-Dade (Block 4 area)
+LAT, LON = 25.7617, -80.1918          # Miami-Dade (Block 4 area), used when no site is given
 NOAA_STATION = "8723170"              # VERIFY your local station at tidesandcurrents.noaa.gov
-                                       # before relying on tide data.
+                                       # before relying on tide data. Tide stays tied to this
+                                       # station even when the forecast uses other coordinates.
 
 
 def _get(url, headers=None, timeout=8):
@@ -27,9 +28,12 @@ def _get(url, headers=None, timeout=8):
         return None
 
 
-def get_forecast():
-    """Return dict(rain, pop, qpf_in, alerts, source) or None if unverifiable."""
-    pts = _get(f"https://api.weather.gov/points/{LAT},{LON}")
+def get_forecast(lat=None, lon=None):
+    """Return dict(rain, pop, qpf_in, alerts, source) or None if unverifiable.
+    lat/lon are optional; the default is the Block 4 point above."""
+    lat = LAT if lat is None else float(lat)
+    lon = LON if lon is None else float(lon)
+    pts = _get(f"https://api.weather.gov/points/{lat},{lon}")
     if not pts:
         return None
     url = pts["properties"].get("forecast")
@@ -40,7 +44,7 @@ def get_forecast():
     pop = max((p.get("probabilityOfPrecipitation", {}).get("value") or 0) for p in periods)
     qpf = sum((p.get("quantityOfPrecipitation", {}).get("value") or 0) for p in periods)  # metric mm
     qpf_in = round(qpf / 25.4, 2)
-    alerts = _get(f"https://api.weather.gov/alerts/active?point={LAT},{LON}")
+    alerts = _get(f"https://api.weather.gov/alerts/active?point={lat},{lon}")
     has_flood_alert = False
     if alerts:
         for a in alerts.get("features", []):
@@ -49,7 +53,7 @@ def get_forecast():
     rain = map_rain(pop, qpf_in, has_flood_alert)
     return {"rain": rain, "pop": pop, "qpf_in": qpf_in,
             "flood_alert": has_flood_alert,
-            "source": f"NWS api.weather.gov, station point {LAT},{LON}"}
+            "source": f"NWS api.weather.gov, point {lat},{lon}"}
 
 
 def map_rain(pop, qpf_in, flood_alert=False):
