@@ -5,8 +5,9 @@
 Desktop GUI (tkinter) for Windows/Mac/Linux AND Raspberry Pi OS desktop.
   python flood_looper.py          -> GUI
   python flood_looper.py --cli     -> terminal mode (works headless on the Pi)
-  python flood_looper.py --test    -> run the 10-scenario test and print the score
+  python flood_looper.py --test    -> run the scenario test and print the score
   python flood_looper.py --daemon  -> background loop: read sensors, decide, log (kiosk mode)
+      optional: --env coastal|inland   --lat 25.76 --lon -80.19   --interval 15
 """
 import argparse, datetime, sys
 
@@ -90,22 +91,48 @@ def cli(args):
         n = len(results)
         print(f"Score: {score}/{n}  (v1 1-10: {sum(x['correct'] for x in results[:10])}/10, "
               f"RO 11-18: {sum(x['correct'] for x in results[10:18])}/8, "
-              f"gate 19-{n}: {sum(x['correct'] for x in results[18:])}/{n - 18})")
+              f"gate 19-21: {sum(x['correct'] for x in results[18:21])}/3, "
+              f"v0.2/site 22-{n}: {sum(x['correct'] for x in results[21:])}/{n - 21})")
         return
     if args.daemon:
-        import time
-        print("Flood Looper daemon. Ctrl+C to stop.")
+        import time, weather
+        env = args.env
+        site = None
+        if args.lat is not None and args.lon is not None:
+            import site_context
+            site = site_context.get_site_profile(args.lat, args.lon)
+            if site["source"] in ("invalid coordinates", "couldn't verify"):
+                print(f"Site: {site['source']} - default thresholds are used.")
+                site = None
+            else:
+                site["lat"], site["lon"] = args.lat, args.lon
+                print(f"Site: elevation {site['elev_ft']} ft, FEMA zone {site['flood_zone']}, "
+                      f"low-lying: {'YES' if site['elev_relevant'] else 'no'} ({site['source']})")
+        print(f"Flood Looper daemon ({env}). Ctrl+C to stop.")
         while True:
             try:
                 s = sensors.read_all()
-                import weather
-                tide, src = weather.get_tide()
-                tide = tide or "normal"
-                rid, d, p = run_decision("none", s["soil"], s["tank"], tide,
-                                         s["water"], s["salty"], mode="DAEMON", ro=s["ro"])
-                print(f"[{datetime.datetime.now():%H:%M:%S}] tank {s['tank']}% "
-                      f"({s['sources']['tank']}) -> {d['action']} (risk {d['risk']}, "
-                      f"human check {'YES' if d['human_check'] else 'no'})")
+                fc = weather.get_forecast(site["lat"], site["lon"]) if site else weather.get_forecast()
+                rain = fc["rain"] if fc else "none"
+                notes = [] if fc else ["rain unverified, assumed none"]
+                if env == "inland":
+                    tide = "normal"
+                    notes.append("canal level not measured, assumed normal")
+                else:
+                    tide, _src = weather.get_tide()
+                    if tide is None:
+                        tide = "normal"
+                        notes.append("tide unverified, assumed normal")
+                rid, d, p = run_decision(rain, s["soil"], s["tank"], tide,
+                                         s["water"], s["salty"], mode="DAEMON", ro=s["ro"],
+                                         site=site, env=env)
+                srcs = set(s["sources"].values())
+                if "simulated" in srcs:
+                    notes.append("some sensor values are SIMULATED")
+                print(f"[{datetime.datetime.now():%H:%M:%S}] rain {rain}, tide {tide}, tank {s['tank']}% "
+                      f"-> {d['action']} (risk {d['risk']}, "
+                      f"human check {'YES' if d['human_check'] else 'no'})"
+                      + (f"  [{'; '.join(notes)}]" if notes else ""))
                 time.sleep(args.interval * 60)
             except KeyboardInterrupt:
                 print("Stopped.")
@@ -296,7 +323,7 @@ def gui():
 
     # ---- LIVE ----
     fl = frame(" 🔴 LIVE ")
-    ttk.Label(fl, text="Fetches NWS rain (and NOAA tide when Coastal); sensors fill the rest.",
+    ttk.Label(fl, text="Fetches NWS rain (and the NOAA water level when Coastal); sensors fill the rest.",
               background=bg, foreground="#8fb8cc").grid(row=0, column=0, columnspan=2, sticky="w")
     l_env = pick(fl, "Environment", OPTS_ENV, "coastal", 1)
     l_tide, l_tide_apply = tide_pick(fl, "Tide (from NOAA)", "Canal level (manual)", 3)
@@ -311,9 +338,9 @@ def gui():
           "gate": pick(fl, "Gate (auto follows tide/canal)", OPTS_GATE, "auto", 9)}
     l_env.trace_add("write", lambda *_: l_tide_apply(l_env.get()))
     lview = visual.SystemView(fl)
-    lview.grid(row=0, column=2, rowspan=15, padx=16, pady=6, sticky="n")
+    lview.grid(row=0, column=2, rowspan=17, padx=16, pady=6, sticky="n")
     _link(lv, lview)
-    stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc")
+    stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc", wraplength=420, justify="left")
     stat.grid(row=11, column=0, columnspan=2, sticky="w")
     lout = tk.Text(fl, height=12, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     lout.grid(row=12, column=0, columnspan=2, sticky="we", pady=10, padx=4)
@@ -337,7 +364,7 @@ def gui():
         if tide: parts.append("tide ✓")
         stat.configure(text="Real data: " + (", ".join(parts) if parts else "No")
                        + "  |  Sources: NWS api.weather.gov"
-                       + (f", NOAA station {weather.NOAA_STATION} (verify id)" if tide else "")
+                       + (f", {tsrc}" if tide else "")
                        + ("  |  Inland: set the canal level by hand" if inland else ""))
     ttk.Button(fl, text="🌐 FETCH LIVE DATA", command=fetch_live).grid(row=10, column=0, pady=6, sticky="w")
 
@@ -351,6 +378,18 @@ def gui():
                     float(lv["tank"].get()), site)
         lview.set_action(d["action"])
     ttk.Button(fl, text="▶ RUN DECISION", command=do_live).grid(row=10, column=1, pady=6, sticky="w")
+
+    def fill_from_sensors():
+        s = sensors.read_all()
+        lv["tank"].set(str(s["tank"]))
+        lv["soil"].set(s["soil"])
+        lv["water"].set(s["water"])
+        lv["salty"].set("yes" if s["salty"] else "no")
+        lv["ro"].set(s["ro"])
+        srcs = ", ".join(f"{k} [{x}]" for k, x in s["sources"].items())
+        warn = "  |  SIMULATED values are for development only, not live." if "simulated" in s["sources"].values() else ""
+        stat.configure(text=f"Sensors filled the form: {srcs}{warn}")
+    ttk.Button(fl, text="📡 FILL FROM SENSORS", command=fill_from_sensors).grid(row=15, column=0, pady=6, sticky="w")
 
     # ---- SENSORS ----
     fs = frame(" 🔌 SENSORS ")
@@ -388,7 +427,8 @@ def gui():
                 f"{s['rain']} / {s['soil']} / {s['tank']}% / {s['tide']} / {s['water']}"
                 + (" / salty" if s.get("salty") else "")
                 + (f" / gate {s['gate']}" if s.get("gate") else "")
-                + (f" / RO {s['ro']}" if s.get("ro") else ""),
+                + (f" / RO {s['ro']}" if s.get("ro") else "")
+                + (" / low site" if s.get("elev_relevant") else ""),
                 x["expected"], x["got"], "Y" if x["correct"] else "N"))
         misses = [x["n"] for x in results if not x["correct"]]
         lbl.configure(text=f"Score: {score}/{len(results)}" + (f"   Misses: {misses}" if misses else "   All correct"))
@@ -450,6 +490,9 @@ if __name__ == "__main__":
     ap.add_argument("--test", action="store_true", help="run all test scenarios")
     ap.add_argument("--daemon", action="store_true", help="loop: read sensors, decide, log")
     ap.add_argument("--interval", type=int, default=15, help="daemon minutes between readings")
+    ap.add_argument("--env", choices=["coastal", "inland"], default="coastal", help="daemon environment")
+    ap.add_argument("--lat", type=float, default=None, help="daemon site latitude (optional)")
+    ap.add_argument("--lon", type=float, default=None, help="daemon site longitude (optional)")
     ap.add_argument("inputs", nargs="?", help="one-shot inputs: rain, soil, tank percent, tide, water, salty yes/no, optional RO status")
     args = ap.parse_args()
     if args.cli or args.test or args.daemon or args.inputs:
@@ -459,4 +502,5 @@ if __name__ == "__main__":
             gui()
         except Exception:
             print("No display found. Use --cli on a headless Pi.")
-            cli(argparse.Namespace(cli=True, test=False, daemon=False, interval=15, inputs=None))
+            cli(argparse.Namespace(cli=True, test=False, daemon=False, interval=15, inputs=None,
+                                   env="coastal", lat=None, lon=None))

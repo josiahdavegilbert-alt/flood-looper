@@ -1,6 +1,6 @@
 """Live weather + tide lookups for Flood Looper (Miami-Dade).
 
-Sources: NWS api.weather.gov forecast, NOAA CO-OPS tide predictions.
+Sources: NWS api.weather.gov forecast, NOAA CO-OPS observed water level + datums.
 Fails soft: if anything can't be verified, returns None values and the UI
 says "couldn't verify". Values are never invented.
 
@@ -9,13 +9,25 @@ Team-chosen rain thresholds (not an official standard):
   light  0.1 - 0.5 in
   heavy  0.5 - 2 in, or any flood watch/warning
   extreme > 2 in
+
+Tide labels come from the CURRENT observed water level compared with the station's own
+datums (all in feet above MLLW):
+  low        at or below MLW (mean low water)
+  normal     between MLW and MHHW
+  high       at or above MHHW (mean higher-high water)
+  king tide  KING_ABOVE_MHHW_FT or more above MHHW   <- team-chosen, adjust it
 """
 import json
 
 LAT, LON = 25.7617, -80.1918          # Miami-Dade (Block 4 area), used when no site is given
-NOAA_STATION = "8723170"              # VERIFY your local station at tidesandcurrents.noaa.gov
-                                       # before relying on tide data. Tide stays tied to this
-                                       # station even when the forecast uses other coordinates.
+NOAA_STATION = "8723214"              # Virginia Key, FL: current observed water levels.
+                                       # VERIFY at tidesandcurrents.noaa.gov before relying on it.
+                                       # Tide stays tied to this station even when the forecast
+                                       # uses other coordinates.
+KING_ABOVE_MHHW_FT = 0.5              # team-chosen cutoff for a king tide
+
+API = "https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
+MDAPI = "https://api.tidesandcurrents.noaa.gov/mdapi/prod/webapi/stations"
 
 
 def _get(url, headers=None, timeout=8):
@@ -66,18 +78,43 @@ def map_rain(pop, qpf_in, flood_alert=False):
     return "none"
 
 
+def _datums(station):
+    """Return (MHHW, MLW) in feet above MLLW, or None."""
+    d = _get(f"{MDAPI}/{station}/datums.json?units=english&datum=MLLW")
+    try:
+        vals = {x["name"]: float(x["value"]) for x in d["datums"]}
+        return vals["MHHW"], vals["MLW"]
+    except Exception:
+        return None
+
+
+def _observed_level(station):
+    """Latest observed water level in feet above MLLW, or None."""
+    d = _get(f"{API}?product=water_level&application=flood_looper&station={station}"
+             "&date=latest&datum=MLLW&units=english&time_zone=lst_ldt&format=json")
+    try:
+        return float(d["data"][-1]["v"])
+    except Exception:
+        return None
+
+
+def classify_tide(level, mhhw, mlw):
+    """Turn a water level and the station's datums into low / normal / high / king tide."""
+    if level >= mhhw + KING_ABOVE_MHHW_FT:
+        return "king tide"
+    if level >= mhhw:
+        return "high"
+    if level <= mlw:
+        return "low"
+    return "normal"
+
+
 def get_tide():
     """Return (tide_label, source) or (None, "couldn't verify")."""
-    url = ("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter"
-           f"?product=predictions&station={NOAA_STATION}&datum=MLLW&units=english"
-           "&time_zone=lst_ldt&format=json&interval=hilo&application=flood_looper")
-    data = _get(url)
-    try:
-        preds = data["predictions"]
-        for p in preds[:2]:
-            if p["type"] == "H":
-                return ("high" if float(p["v"]) >= 2.5 else "normal"), \
-                       f"NOAA CO-OPS station {NOAA_STATION} (VERIFY station id)"
-    except Exception:
-        pass
-    return None, "couldn't verify"
+    datums = _datums(NOAA_STATION)
+    level = _observed_level(NOAA_STATION)
+    if datums is None or level is None:
+        return None, "couldn't verify"
+    mhhw, mlw = datums
+    return (classify_tide(level, mhhw, mlw),
+            f"NOAA CO-OPS station {NOAA_STATION}, observed {level:.2f} ft MLLW (VERIFY station id)")
