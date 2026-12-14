@@ -1,6 +1,7 @@
 """Flood Looper decision engine - Block 4, Miami-Dade.
 2027 Presidential SI Challenge school prototype. Simulation only, not an official flood warning.
-Rules are team-designed heuristics, NOT trained machine learning."""
+Rules are team-designed heuristics, NOT trained machine learning.
+v0.2: bad (salty/muddy) water at 80%+ no longer releases at high tide or when muddy; a human decides."""
 
 RISK_LEVELS = ("Low", "Medium", "High")
 ACTIONS = ("STORE", "REUSE", "PRE-DRAIN", "RELEASE", "ESCALATE", "FILTER")
@@ -39,8 +40,11 @@ def decide(rain, soil, tank, tide, water, salty, gate="open", ro="none"):
     # 1. Salty or muddy water
     if salty or water == "muddy":
         if tank >= 80:
-            if blocked:
-                return _res("ESCALATE", "Bad water, tank 80%+ and tide blocks release: human oversight.",
+            if blocked or tide == "high":
+                return _res("ESCALATE", "Bad water, tank 80%+ and the tide/gate limits release: human oversight.",
+                            True, tank, tide, rain, 1)
+            if water == "muddy":
+                return _res("ESCALATE", "Muddy water, tank 80%+: RO cannot treat it fast enough and releasing it pollutes the canal. Human decides.",
                             True, tank, tide, rain, 1)
             return _res("RELEASE", "Bad water and tank 80%+: release now, RO is too slow to make room.",
                         True, tank, tide, rain, 1)
