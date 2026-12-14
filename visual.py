@@ -104,7 +104,8 @@ class SystemView:
         c.delete("all")
         raining = s["rain"] != "none"
         gate_open = s["gate"] == "open"
-        irrigate = a in ("REUSE", "PRE-DRAIN", "FILTER")
+        # Only REUSE and PRE-DRAIN disperse water. FILTER treats it, ESCALATE/STORE hold it.
+        irrigate = a in ("REUSE", "PRE-DRAIN")
 
         # --- sky + rain ---
         n = RAIN_DROPS.get(s["rain"], 0)
@@ -183,7 +184,8 @@ class SystemView:
         # --- storage tank (sealed, buried) ---
         lvl = s["tank"] / 100
         wy = TY1 - (TY1 - TY0) * lvl
-        c.create_rectangle(TX0, TY0, TX1, TY1, fill="#1a2c38", outline="#cfe8f7", width=3)
+        tank_outline = ACTION_COLOR["STORE"] if a == "STORE" else "#cfe8f7"
+        c.create_rectangle(TX0, TY0, TX1, TY1, fill="#1a2c38", outline=tank_outline, width=3)
         c.create_rectangle(TX0 + 2, wy, TX1 - 2, TY1 - 2, fill=WATER[s["water"]], outline="")
         if s["water"] != "clear":
             for i in range(12):
@@ -267,7 +269,9 @@ class SystemView:
             self._flow((100, G - 2, 226, G - 2, 250, G + 20), "#9fd3ff", 2)    # street -> curb cut
             self._flow((290, G + 24, 290, G + 52, TX0, G + 52), "#9fd3ff", 2)  # swale -> tank
         sprinkler_line = (CAB0 + 10, G - 12, CAB0 + 10, G + 16, SPRINKLERS[0], G + 16)
+        riser = (TX1 - 12, max(TY0, wy), TX1 - 12, G + 6, CAB0 + 22, G - 14)
         riser = (TX1 - 12, max(TY0, wy), TX1 - 12, G + 6, CAB0 + 22, G + 6, CAB0 + 22, G - 14)
+        status_y = TY1 + 28
         if a in ("REUSE", "PRE-DRAIN"):
             self._flow(riser, "#48bb78")
             self._flow(sprinkler_line, "#48bb78")
@@ -275,17 +279,30 @@ class SystemView:
                 self._label(CAB0 - 6, G - 125, "+ business supply", color="#48bb78",
                             size=7, anchor="e")
         elif a == "FILTER":
+            # Treat only: tank -> sediment -> carbon -> RO membrane. Brine goes to the
+            # brine tank. Clean water is held, NOT sprayed on the park.
             self._flow(riser, "#90cdf4")
             (sx, _), (cx, _), (mx, _) = RO_CARTS
             self._flow((CAB0 + 30, G - 22, sx + 4, G - 22, sx + 4, G - 80, cx + 4, G - 80,
                         cx + 4, G - 40, mx + 4, G - 40, mx + 4, G - 80), "#90cdf4", 2)
-            self._flow(sprinkler_line, "#48bb78")
             self._flow((CAB1, G - 40, bx0, G - 40), "#d9c27a")
+            self._label(CAB0 + 38, G + 20, "clean water held\n(no spraying)", color="#90cdf4", size=6)
         elif a == "RELEASE" and gate_open:
             self._flow((TX1, OUT_Y, WALL1 + 30, OUT_Y + 10), "#ecc94b", 4)
         if irrigate:
             for sx in SPRINKLERS:
                 self._spray(sx, G - 8)
+
+        # --- status line under the tank so the picture says what the action is doing ---
+        if a == "STORE":
+            self._label((TX0 + TX1) / 2, status_y, "STORING: valves closed, nothing leaves",
+                        color=ACTION_COLOR["STORE"], size=7, bold=True)
+        elif a == "ESCALATE":
+            self._label((TX0 + TX1) / 2, status_y, "PUMP LOCKED: waiting for human operator",
+                        color=ACTION_COLOR["ESCALATE"], size=7, bold=True)
+        elif a == "RELEASE" and not gate_open:
+            self._label((TX0 + TX1) / 2, status_y, "RELEASE BLOCKED: tide gate closed",
+                        color=ACTION_COLOR["ESCALATE"], size=7, bold=True)
 
         # --- action banner ---
         if a:
