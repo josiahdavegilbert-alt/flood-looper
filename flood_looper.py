@@ -30,11 +30,22 @@ OPTS_SOIL = ["dry", "damp", "saturated"]
 OPTS_TIDE = ["low", "normal", "high", "king tide"]
 OPTS_WATER = ["clear", "cloudy", "muddy"]
 OPTS_RO = list(rules.RO_STATES)
+OPTS_GATE = ["auto", "open", "closed"]
 BRINE_NOTE = ("🧂 BRINE: reject water stays in the brine tank. Release it only at low/normal tide "
               "with the gate open. Never irrigate with brine.")
 
 
-def run_decision(rain, soil, tank, tide, water, salty, gate="open", mode="MANUAL", ro="none"):
+def resolve_gate(gate, tide):
+    """The seawall tide gate is one-way and works by itself: it shuts when the canal is
+    high (high or king tide) and opens when the canal is low (low or normal tide).
+    'auto' follows the tide; 'open'/'closed' are manual overrides for testing."""
+    if gate in ("open", "closed"):
+        return gate
+    return "closed" if tide in ("high", "king tide") else "open"
+
+
+def run_decision(rain, soil, tank, tide, water, salty, gate="auto", mode="MANUAL", ro="none"):
+    gate = resolve_gate(gate, tide)
     d = rules.decide(rain, soil, float(tank), tide, water, salty, gate, ro)
     p = rules.predict(float(tank), rain, soil, tide, d["action"])
     rec = dict(rain=rain, soil=soil, tank=float(tank), tide=tide, water=water,
@@ -151,10 +162,13 @@ def gui():
         out.configure(state="disabled")
 
     def _link(vars_, view):
-        """Redraw the diagram whenever any input changes."""
+        """Redraw the diagram whenever any input changes. Gate 'auto' follows the tide."""
         def push(*_):
-            view.set_state(**{k: (var.get() == "yes" if k == "salty" else var.get())
-                              for k, var in vars_.items()})
+            st = {k: (var.get() == "yes" if k == "salty" else var.get())
+                  for k, var in vars_.items()}
+            if "gate" in st:
+                st["gate"] = resolve_gate(st["gate"], st.get("tide", "normal"))
+            view.set_state(**st)
         for var in vars_.values():
             var.trace_add("write", push)
         push()
@@ -165,7 +179,7 @@ def gui():
          "soil": pick(fm, "Soil", OPTS_SOIL, "dry", 1),
          "tank": num(fm, "Tank % full", 50, 2),
          "tide": pick(fm, "Tide", OPTS_TIDE, "normal", 3),
-         "gate": pick(fm, "Gate", ["open", "closed"], "open", 4),
+         "gate": pick(fm, "Gate (auto follows tide)", OPTS_GATE, "auto", 4),
          "water": pick(fm, "Water", OPTS_WATER, "clear", 5),
          "salty": pick(fm, "Salty?", ["no", "yes"], "no", 6),
          "ro": pick(fm, "RO filter", OPTS_RO, "ready", 7)}
@@ -198,7 +212,7 @@ def gui():
           "water": pick(fl, "Water", OPTS_WATER, "clear", 5),
           "salty": pick(fl, "Salty?", ["no", "yes"], "no", 6),
           "ro": pick(fl, "RO filter", OPTS_RO, "ready", 7),
-          "gate": pick(fl, "Gate", ["open", "closed"], "open", 8)}
+          "gate": pick(fl, "Gate (auto follows tide)", OPTS_GATE, "auto", 8)}
     lview = visual.SystemView(fl)
     lview.grid(row=0, column=2, rowspan=12, padx=16, pady=6, sticky="n")
     _link(lv, lview)
