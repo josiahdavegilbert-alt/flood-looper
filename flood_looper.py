@@ -44,12 +44,26 @@ def resolve_gate(gate, tide):
     return "closed" if tide in ("high", "king tide") else "open"
 
 
-def run_decision(rain, soil, tank, tide, water, salty, gate="auto", mode="MANUAL", ro="none"):
+def site_line(site):
+    """One line describing a checked site, or nothing when no site was checked."""
+    if not site:
+        return ""
+    e = f"{site['elev_ft']} ft" if site.get("elev_ft") is not None else "elevation unknown"
+    flag = " - LOW-LYING: 70% trigger at high/king tide" if site.get("elev_relevant") else ""
+    return f"\n📍 SITE: {e}, FEMA zone {site.get('flood_zone', 'unknown')}{flag}"
+
+
+def run_decision(rain, soil, tank, tide, water, salty, gate="auto", mode="MANUAL", ro="none", site=None):
     gate = resolve_gate(gate, tide)
-    d = rules.decide(rain, soil, float(tank), tide, water, salty, gate, ro)
-    p = rules.predict(float(tank), rain, soil, tide, d["action"])
+    relevant = bool(site and site.get("elev_relevant"))
+    elev = site.get("elev_ft") if site else None
+    d = rules.decide(rain, soil, float(tank), tide, water, salty, gate, ro, relevant)
+    p = rules.predict(float(tank), rain, soil, tide, d["action"], elev)
     rec = dict(rain=rain, soil=soil, tank=float(tank), tide=tide, water=water,
                salty=salty, gate=gate, ro=ro, pred_2h=p["tank_2h"], pred_6h=p["tank_6h"], **d)
+    if site:
+        rec.update(lat=site.get("lat"), lon=site.get("lon"), elev_ft=elev,
+                   flood_zone=site.get("flood_zone"))
     rid = db.log(rec, mode)
     return rid, d, p
 
@@ -144,7 +158,47 @@ def gui():
         ttk.Spinbox(parent, textvariable=var, from_=0, to=100, width=6).grid(row=row, column=1, sticky="w")
         return var
 
-    def show_result(out, mode, d, p, rid, tank):
+    def site_box(parent, row):
+        """Optional lat/lon boxes + CHECK SITE. Returns a function giving the checked site
+        (dict) or None. Editing the coordinates clears the old check."""
+        tk.Label(parent, text="Site lat, lon (optional)", bg=bg, fg="#8fb8cc").grid(
+            row=row, column=0, sticky="w", pady=3)
+        lat, lon = tk.StringVar(), tk.StringVar()
+        fr = tk.Frame(parent, bg=bg)
+        fr.grid(row=row, column=1, sticky="w")
+        ttk.Entry(fr, textvariable=lat, width=10).pack(side="left")
+        ttk.Entry(fr, textvariable=lon, width=10).pack(side="left", padx=4)
+        default_text = "Site: not checked - default thresholds are used."
+        info = tk.Label(parent, text=default_text, bg=bg, fg="#8fb8cc", wraplength=380, justify="left")
+        info.grid(row=row + 1, column=0, columnspan=2, sticky="w")
+        state = {"site": None}
+
+        def reset(*_):
+            state["site"] = None
+            info.configure(text=default_text)
+
+        def check():
+            try:
+                import site_context
+            except ImportError:
+                info.configure(text="Site: site_context.py is missing - pull the latest files.")
+                return
+            p = site_context.get_site_profile(lat.get(), lon.get())
+            if p["source"] in ("invalid coordinates", "couldn't verify"):
+                state["site"] = None
+                info.configure(text=f"Site: {p['source']} - default thresholds are used.")
+                return
+            p["lat"], p["lon"] = float(lat.get()), float(lon.get())
+            state["site"] = p
+            e = f"{p['elev_ft']} ft" if p["elev_ft"] is not None else "unknown"
+            info.configure(text=f"Site: elevation {e}, FEMA zone {p['flood_zone']}, "
+                                f"low-lying: {'YES' if p['elev_relevant'] else 'no'} ({p['source']})")
+        lat.trace_add("write", reset)
+        lon.trace_add("write", reset)
+        ttk.Button(fr, text="📍 CHECK SITE", command=check).pack(side="left", padx=4)
+        return lambda: state["site"]
+
+    def show_result(out, mode, d, p, rid, tank, site=None):
         colors = {"STORE": "#4fd1c5", "REUSE": "#48bb78", "PRE-DRAIN": "#ed8936",
                   "RELEASE": "#ecc94b", "ESCALATE": "#fc8181", "FILTER": "#90cdf4"}
         out.configure(fg=colors.get(d["action"], "#eaf6ff"))
@@ -157,7 +211,7 @@ def gui():
                   f"📈 RISK: {d['risk']}   |   RULE #{d['rule']}\n"
                   f"👤 HUMAN CHECK: {'Yes - see rule ' + str(d['rule']) if d['human_check'] else 'No - routine'}\n"
                   f"📈 NEXT: 2h tank ~{p['tank_2h']}% | 6h tank ~{p['tank_6h']}% (estimate)\n"
-                  f"📝 LOG: saved to database as reading #{rid}{alert}\n"
+                  f"📝 LOG: saved to database as reading #{rid}{site_line(site)}{alert}\n"
                   + (f"\n{BRINE_NOTE}\n" if d["action"] == "FILTER" else ""))
         out.configure(state="disabled")
 
@@ -184,18 +238,20 @@ def gui():
          "salty": pick(fm, "Salty?", ["no", "yes"], "no", 6),
          "ro": pick(fm, "RO filter", OPTS_RO, "ready", 7)}
     mview = visual.SystemView(fm)
-    mview.grid(row=0, column=2, rowspan=10, padx=16, pady=6, sticky="n")
+    mview.grid(row=0, column=2, rowspan=12, padx=16, pady=6, sticky="n")
     _link(v, mview)
     out = tk.Text(fm, height=14, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     out.grid(row=9, column=0, columnspan=2, sticky="we", pady=12, padx=4)
+    manual_site = site_box(fm, 10)
 
     def do_manual():
         try:
+            site = manual_site()
             rid, d, p = run_decision(v["rain"].get(), v["soil"].get(), v["tank"].get(),
                                      v["tide"].get(), v["water"].get(),
                                      v["salty"].get() == "yes", v["gate"].get(), "MANUAL",
-                                     v["ro"].get())
-            show_result(out, "🟢 MANUAL MODE", d, p, rid, float(v["tank"].get()))
+                                     v["ro"].get(), site)
+            show_result(out, "🟢 MANUAL MODE", d, p, rid, float(v["tank"].get()), site)
             mview.set_action(d["action"])
         except Exception as e:
             messagebox.showerror("Input error", str(e))
@@ -214,16 +270,18 @@ def gui():
           "ro": pick(fl, "RO filter", OPTS_RO, "ready", 7),
           "gate": pick(fl, "Gate (auto follows tide)", OPTS_GATE, "auto", 8)}
     lview = visual.SystemView(fl)
-    lview.grid(row=0, column=2, rowspan=12, padx=16, pady=6, sticky="n")
+    lview.grid(row=0, column=2, rowspan=14, padx=16, pady=6, sticky="n")
     _link(lv, lview)
     stat = tk.Label(fl, text="Real data: -", bg=bg, fg="#8fb8cc")
     stat.grid(row=10, column=0, columnspan=2, sticky="w")
     lout = tk.Text(fl, height=12, width=52, bg="#08304a", fg="#eaf6ff", relief="flat", wrap="word")
     lout.grid(row=11, column=0, columnspan=2, sticky="we", pady=10, padx=4)
+    live_site = site_box(fl, 12)
 
     def fetch_live():
         import weather
-        fc = weather.get_forecast()
+        site = live_site()
+        fc = weather.get_forecast(site["lat"], site["lon"]) if site else weather.get_forecast()
         tide, tsrc = weather.get_tide()
         if fc is None and tide is None:
             stat.configure(text="Real data: No - couldn't verify any source. Use Manual.")
@@ -241,10 +299,11 @@ def gui():
     ttk.Button(fl, text="🌐 FETCH LIVE DATA", command=fetch_live).grid(row=9, column=0, pady=6, sticky="w")
 
     def do_live():
+        site = live_site()
         rid, d, p = run_decision(lv["rain"].get(), lv["soil"].get(), lv["tank"].get(),
                                  lv["tide"].get(), lv["water"].get(),
-                                 lv["salty"].get() == "yes", lv["gate"].get(), "LIVE", lv["ro"].get())
-        show_result(lout, "🔴 LIVE MODE", d, p, rid, float(lv["tank"].get()))
+                                 lv["salty"].get() == "yes", lv["gate"].get(), "LIVE", lv["ro"].get(), site)
+        show_result(lout, "🔴 LIVE MODE", d, p, rid, float(lv["tank"].get()), site)
         lview.set_action(d["action"])
     ttk.Button(fl, text="▶ RUN DECISION", command=do_live).grid(row=9, column=1, pady=6, sticky="w")
 
